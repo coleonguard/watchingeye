@@ -1,0 +1,4 @@
+node_modules/
+.watchingeye/
+test-results/
+playwright-report/
