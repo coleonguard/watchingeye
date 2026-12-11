@@ -77,6 +77,14 @@ export async function snap(page: Page): Promise<Snap | null> {
   }).catch(() => null);
 }
 
+/** Wait for the page's finite animations to end (a second at most). */
+export async function settled(page: Page) {
+  await page.evaluate(() => Promise.race([
+    Promise.all(document.getAnimations().filter((a) => a.playState === 'running' && Number.isFinite(Number(a.effect?.getComputedTiming().endTime))).map((a) => a.finished.catch(() => undefined))),
+    new Promise((r) => setTimeout(r, 1000)),
+  ])).catch(() => undefined);
+}
+
 /** Words and values in one snapshot and not the other. */
 export function textDiff(a: Snap, b: Snap) {
   const A = new Set(a.texts), B = new Set(b.texts);
@@ -195,7 +203,13 @@ export class Prober {
     if ((await snap(this.page))?.focus === 'body') return;
     await this.page.keyboard.press('Escape');
     await this.page.waitForTimeout(250);
-    const after = await snap(this.page);
+    let after = await snap(this.page);
+    // Still closing (an exit animation, focus parked on the page meanwhile): let it end, then look again.
+    if (after && (after.focus === 'body' || after.dialogs > 0)) {
+      await settled(this.page);
+      await this.page.waitForTimeout(500);
+      after = await snap(this.page);
+    }
     if (!after || after.dialogs > 0) return; // Escape did not close it: nothing to check
     if (after.focus === 'body') this.report({ at: Date.now(), source: 'probe', kind: 'focus-lost', severity: 'medium', url: this.where(), selector: opener, message: `Closing the dialog opened by ${opener} left focus on the page, not on ${opener}: a keyboard user starts over` });
   }

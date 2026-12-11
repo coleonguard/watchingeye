@@ -36,6 +36,8 @@ export type Snap = {
 };
 /** Read the page's content outside menus, dialogs, tips and live regions (which come and go on purpose). */
 export declare function snap(page: Page): Promise<Snap | null>;
+/** Wait for the page's finite animations to end (a second at most). */
+export declare function settled(page: Page): Promise<void>;
 /** Words and values in one snapshot and not the other. */
 export declare function textDiff(a: Snap, b: Snap): {
     gone: string[];

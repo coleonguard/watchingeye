@@ -7,6 +7,7 @@ import { PNG } from 'pngjs';
 import { palette, parseColor } from './color.js';
 import { DEFAULT_AXE_TAGS, flag, scrub } from './config.js';
 import { baselinesDir, record, runDir } from './findings.js';
+import { settled } from './probes.js';
 import { installEye } from './inpage.js';
 import { checkStyle } from './style.js';
 import { claimedAge_ms, countClaims, factsFrom, namedIn, successWords } from './facts.js';
@@ -260,10 +261,7 @@ async function capture(page, sig, ctx, add, pre) {
                 axe = axe.exclude(sel);
             // WCAG A/AA through 2.2 (target size included) by default, plus one heading per page.
             // Fades and slides still running would make text read faint: let the finite ones finish (a second at most).
-            await page.evaluate(() => Promise.race([
-                Promise.all(document.getAnimations().filter((a) => a.playState === 'running' && Number.isFinite(Number(a.effect?.getComputedTiming().endTime))).map((a) => a.finished.catch(() => undefined))),
-                new Promise((r) => setTimeout(r, 1000)),
-            ])).catch(() => undefined);
+            await settled(page);
             const r = await axe.options({ runOnly: { type: 'tag', values: looks.axe?.tags ?? DEFAULT_AXE_TAGS }, rules: looks.axe?.rules ?? { 'page-has-heading-one': { enabled: true } } }).analyze();
             // Contrast measured while text fades in (a script-driven fade the browser does not list) is not the
             // contrast the person reads: look again and keep what is still too faint.

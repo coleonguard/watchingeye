@@ -470,6 +470,36 @@ export function selftest(eye) {
         await p.waitForTimeout(200);
         expect(mine('late').filter((f) => /page-error|console-error/.test(f.kind)).map((f) => f.message)).toEqual([expect.stringContaining('during the test')]);
     });
+    test('focus that comes back once a closing animation ends is not lost; focus that never comes back is', async ({ page: p }) => {
+        const html = page(`<button id="open">Details</button><div role="dialog" id="dlg" hidden><button id="tab">Tab</button></div>
+      <script>
+        const back = !location.search.includes('never');
+        const $ = (s) => document.querySelector(s);
+        $('#open').onclick = () => { $('#dlg').hidden = false; $('#open').remove(); $('#tab').focus(); };
+        // Escape: the dialog animates out (focus drops to the page meanwhile), then the opener returns and, in the
+        // good twin, takes focus back.
+        document.addEventListener('keydown', (e) => {
+          if (e.key !== 'Escape') return;
+          document.activeElement.blur();
+          setTimeout(() => {
+            $('#dlg').hidden = true;
+            const b = document.createElement('button'); b.id = 'open'; b.textContent = 'Details'; document.body.prepend(b);
+            if (back) b.focus();
+          }, 450);
+        });
+      </script>`);
+        await p.route('http://127.0.0.1:9/anim**', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+        const run = async (url) => {
+            const got = [];
+            const probe = new Prober(p, (f) => got.push(f.kind), () => p.waitForLoadState('domcontentloaded'));
+            await p.goto(url);
+            await p.click('#open');
+            await probe.close('#open');
+            return got;
+        };
+        expect(await run('http://127.0.0.1:9/anim')).toEqual([]);
+        expect(await run('http://127.0.0.1:9/anim?never=1')).toEqual(['focus-lost']);
+    });
     test('a declared style is enforced: type, family, spacing and radius off its scales are flagged, values on them are not', async ({ page: p }) => {
         const spec = { colors: { ground: eye.theme.ground }, type: { families: ['Arial'], sizes: [14, 20], weights: [400, 700] }, space: [8, 16], radii: [4] };
         const html = page(`
