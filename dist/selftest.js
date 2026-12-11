@@ -31,7 +31,9 @@ export function selftest(eye) {
     const pass = eye.evidence?.pass;
     const tip = eye.tipAttrs?.[0] ?? 'data-tip';
     // The truth tests use their own scope attribute: they test the rule, not the app's markup.
-    const looks = { ...eye, evidence: pass ? { pass, scopeAttr: 'data-scope' } : undefined };
+    // The app's own style spec is not applied to these test pages (they are not drawn in it); the style test
+    // declares its own.
+    const looks = { ...eye, style: undefined, evidence: pass ? { pass, scopeAttr: 'data-scope' } : undefined };
     const page = (body, head = '') => `<!doctype html><html lang="en"><head><title>t</title><style>body { margin: 0; background: ${eye.theme.ground}; color: ${c.text}; font: 14px sans-serif; } ${head}</style></head><body>${body}</body></html>`;
     test('every rule fires on its planted bug', async ({ page: p }) => {
         const html = page(`
