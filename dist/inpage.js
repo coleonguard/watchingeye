@@ -292,12 +292,25 @@ export function installEye(o) {
                 if (st.visibility === 'hidden')
                     continue;
                 if (ownText(el)) {
-                    put('size', st.fontSize, el);
+                    // Text in a scaled drawing (an SVG viewBox) is sized in the drawing's units and grows with it: no type scale applies.
+                    const ctm = el instanceof SVGGraphicsElement ? el.getScreenCTM() : null;
+                    if (!ctm || Math.abs(Math.hypot(ctm.a, ctm.b) - 1) < 0.01)
+                        put('size', st.fontSize, el);
                     put('weight', st.fontWeight, el);
                     put('family', st.fontFamily, el);
                 }
-                for (const v of [st.paddingTop, st.paddingRight, st.paddingBottom, st.paddingLeft, st.marginTop, st.marginRight, st.marginBottom, st.marginLeft])
-                    if (v && parseFloat(v) !== 0 && v.endsWith('px'))
+                // An auto margin is layout (centring, pushing to one end), not a spacing value: getComputedStyle reports the
+                // pixels it came to, the computed style map still says auto.
+                const map = el.computedStyleMap?.();
+                const auto = (p) => { try {
+                    return String(map?.get(p)) === 'auto';
+                }
+                catch {
+                    return false;
+                } };
+                const sides = [['padding-top', st.paddingTop], ['padding-right', st.paddingRight], ['padding-bottom', st.paddingBottom], ['padding-left', st.paddingLeft], ['margin-top', st.marginTop], ['margin-right', st.marginRight], ['margin-bottom', st.marginBottom], ['margin-left', st.marginLeft]];
+                for (const [p, v] of sides)
+                    if (v && parseFloat(v) !== 0 && v.endsWith('px') && !(p.startsWith('margin') && auto(p)))
                         put('space', v, el);
                 if (/flex|grid/.test(st.display))
                     for (const v of [st.rowGap, st.columnGap])

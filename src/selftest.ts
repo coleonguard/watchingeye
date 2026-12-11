@@ -592,13 +592,16 @@ export function selftest<A extends App, S extends Scenario<A>>(eye: Eye<A, S> | 
     expect(small).toContain('tiny');
   });
 
-  test('a declared style is enforced: type, family, spacing and radius off its scales are flagged, values on them are not', async ({ page: p }) => {
+  test('a declared style is enforced: type, family, spacing and radius off its scales are flagged, values on them are not, nor auto margins or text in a scaled drawing', async ({ page: p }) => {
     const spec = { colors: { ground: eye.theme.ground }, type: { families: ['Arial'], sizes: [14, 20], weights: [400, 700] }, space: [8, 16], radii: [4] };
     const html = page(`
       <div class="ok"><h2>Title</h2><p>Body text</p><button>Fine</button></div>
-      <p id="odd-size">Odd size</p><p id="odd-font">Odd font</p><div id="odd-pad">Odd padding</div><div id="odd-round">Odd corner</div>`,
+      <p id="odd-size">Odd size</p><p id="odd-font">Odd font</p><div id="odd-pad">Odd padding</div><div id="odd-round">Odd corner</div>
+      <div id="centred">Centred by auto margins</div><div id="bar"><span>Left</span><span id="pushed">Pushed right</span></div>
+      <svg viewBox="0 0 10 2" width="400" height="80"><text id="drawn" x="0" y="1" font-size="0.5">Label in a drawing</text></svg>`,
       `body, button { font: 400 14px Arial; } h2 { font: 700 20px Arial; margin: 16px 0; } p { margin: 8px 0; } button { padding: 8px 16px; border-radius: 4px; border: 1px solid ${c.line}; background: ${c.surface}; color: ${c.text}; }
-       #odd-size { font-size: 15px; } #odd-font { font-family: "Courier New"; } #odd-pad { padding: 10px; } #odd-round { border-radius: 12px; background: ${c.surface}; }`);
+       #odd-size { font-size: 15px; } #odd-font { font-family: "Courier New"; } #odd-pad { padding: 10px; } #odd-round { border-radius: 12px; background: ${c.surface}; }
+       #centred { width: 300px; margin: 0 auto; } #bar { display: flex; } #pushed { margin-left: auto; } #drawn { font-family: Arial; }`);
     await p.route('http://127.0.0.1:9/style', (r) => r.fulfill({ contentType: 'text/html', body: html }));
     const obs = await observe(p, { ...looks, style: spec }, { scenario: 'selftest', test: 'style', axe: false });
     await p.goto('http://127.0.0.1:9/style');
