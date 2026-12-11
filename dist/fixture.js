@@ -1,5 +1,6 @@
 import { test as base } from '@playwright/test';
 import { basename } from 'node:path';
+import { flag } from './config.js';
 import { observe } from './observe.js';
 /**
  * A drop-in for `@playwright/test`'s `test`: when the eye is running (WATCHINGEYE=1, set by `sweepConfig`),
@@ -9,7 +10,7 @@ import { observe } from './observe.js';
 export function watchFixture(eye) {
     const test = base.extend({
         eye: [async ({ page }, use, info) => {
-                if (!process.env.WATCHINGEYE) {
+                if (!flag('WATCHINGEYE')) {
                     await use();
                     return;
                 }

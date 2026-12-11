@@ -1,4 +1,4 @@
-import type { App, Eye, Scenario } from './config.js';
+import { type App, type Eye, type Scenario } from './config.js';
 import { type Looks } from './observe.js';
 /**
  * A drop-in for `@playwright/test`'s `test`: when the eye is running (WATCHINGEYE=1, set by `sweepConfig`),

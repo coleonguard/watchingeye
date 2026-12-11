@@ -1,6 +1,6 @@
 import { test as base } from '@playwright/test';
 import { basename } from 'node:path';
-import type { App, Eye, Scenario } from './config.js';
+import { flag, type App, type Eye, type Scenario } from './config.js';
 import { type Looks, observe } from './observe.js';
 
 /**
@@ -11,7 +11,7 @@ import { type Looks, observe } from './observe.js';
 export function watchFixture<A extends App, S extends Scenario<A>>(eye: Eye<A, S> | Looks) {
   const test = base.extend<{ eye: void }>({
     eye: [async ({ page }, use, info) => {
-      if (!process.env.WATCHINGEYE) { await use(); return; }
+      if (!flag('WATCHINGEYE')) { await use(); return; }
       const obs = await observe(page, eye, { scenario: `flow:${basename(info.file).replace(/\.(spec|test)\.[cm]?[jt]s$/, '')}`, test: info.title.slice(0, 80), maxStates: 40 });
       await use();
       await obs.done();

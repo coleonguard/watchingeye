@@ -2,13 +2,14 @@ import type { FullResult, Reporter, TestCase, TestResult } from '@playwright/tes
 import { chromium } from '@playwright/test';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { flag } from './config.js';
 import { type Finding, merge, type Merged, out, readJsonl, runDir, type StateRecord } from './findings.js';
 
 /** Clears the last run, then turns findings and states into report.md, findings.json and contact sheets. */
 export default class EyeReporter implements Reporter {
   private failed: string[] = [];
   constructor(private readonly opts: { title?: string } = {}) {}
-  onBegin() { if (!process.env.WATCHINGEYE_KEEP) rmSync(runDir(), { recursive: true, force: true }); mkdirSync(runDir(), { recursive: true }); }
+  onBegin() { if (!flag('WATCHINGEYE_KEEP')) rmSync(runDir(), { recursive: true, force: true }); mkdirSync(runDir(), { recursive: true }); }
   onTestEnd(test: TestCase, result: TestResult) {
     if (result.status !== 'passed' && result.status !== 'skipped') this.failed.push(`${test.title}: ${result.error?.message?.split('\n')[0] ?? result.status}`);
   }

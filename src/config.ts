@@ -112,3 +112,9 @@ export function picked<S extends { name: string }>(all: S[]): S[] {
   const only = process.env.WATCHINGEYE_SCENARIOS?.split(',').map((x) => x.trim()).filter(Boolean);
   return only?.length ? all.filter((s) => only.includes(s.name)) : all;
 }
+
+/** An on/off environment switch: unset, empty, 0, false, no and off are off. */
+export function flag(name: string): boolean {
+  const v = (process.env[name] ?? '').trim().toLowerCase();
+  return v !== '' && !['0', 'false', 'no', 'off'].includes(v);
+}

@@ -22,3 +22,13 @@ describe('scrubbing URLs', () => {
     expect(scrub('https://example.com/?key=k&token=t', ['key', 'token'])).toBe('https://example.com/?key=…&token=…');
   });
 });
+
+describe('on/off environment switches', () => {
+  it('reads 0, false and empty as off', async () => {
+    const { flag } = await import('../src/config.js');
+    for (const [v, on] of [['1', true], ['yes', true], ['0', false], ['false', false], ['', false], [undefined, false]] as const) {
+      if (v === undefined) delete process.env.WE_T; else process.env.WE_T = v;
+      expect(flag('WE_T')).toBe(on);
+    }
+  });
+});

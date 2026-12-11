@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import pixelmatch from 'pixelmatch';
 import { PNG } from 'pngjs';
 import { palette, parseColor } from './color.js';
-import { DEFAULT_AXE_TAGS, scrub } from './config.js';
+import { DEFAULT_AXE_TAGS, flag, scrub } from './config.js';
 import { baselinesDir, record, runDir } from './findings.js';
 import { installEye } from './inpage.js';
 const id = (...parts) => createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 12);
@@ -199,7 +199,7 @@ function diff(png, o, sig, vp, add, at) {
     const dir = baselinesDir();
     const file = join(dir, `${id(o.scenario, o.test, sig, `${vp.width}x${vp.height}`)}.png`);
     mkdirSync(dir, { recursive: true });
-    if (process.env.WATCHINGEYE_UPDATE || !existsSync(file)) {
+    if (flag('WATCHINGEYE_UPDATE') || !existsSync(file)) {
         writeFileSync(file, png);
         return;
     }

@@ -1,6 +1,7 @@
 import { chromium } from '@playwright/test';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { flag } from './config.js';
 import { merge, out, readJsonl, runDir } from './findings.js';
 /** Clears the last run, then turns findings and states into report.md, findings.json and contact sheets. */
 export default class EyeReporter {
@@ -9,7 +10,7 @@ export default class EyeReporter {
     constructor(opts = {}) {
         this.opts = opts;
     }
-    onBegin() { if (!process.env.WATCHINGEYE_KEEP)
+    onBegin() { if (!flag('WATCHINGEYE_KEEP'))
         rmSync(runDir(), { recursive: true, force: true }); mkdirSync(runDir(), { recursive: true }); }
     onTestEnd(test, result) {
         if (result.status !== 'passed' && result.status !== 'skipped')

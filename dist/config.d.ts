@@ -115,3 +115,5 @@ export declare function scrub(u: string, secrets?: string[]): string;
 export declare function picked<S extends {
     name: string;
 }>(all: S[]): S[];
+/** An on/off environment switch: unset, empty, 0, false, no and off are off. */
+export declare function flag(name: string): boolean;

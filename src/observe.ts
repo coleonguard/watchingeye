@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import pixelmatch from 'pixelmatch';
 import { PNG } from 'pngjs';
 import { palette, parseColor, type Palette } from './color.js';
-import { DEFAULT_AXE_TAGS, scrub, type App, type Eye, type Truth } from './config.js';
+import { DEFAULT_AXE_TAGS, flag, scrub, type App, type Eye, type Truth } from './config.js';
 import { baselinesDir, type Finding, record, runDir } from './findings.js';
 import { installEye, type InPageOptions, type Seen } from './inpage.js';
 
@@ -202,7 +202,7 @@ function diff(png: Buffer, o: ObserveOptions, sig: string, vp: { width: number; 
   const dir = baselinesDir();
   const file = join(dir, `${id(o.scenario, o.test, sig, `${vp.width}x${vp.height}`)}.png`);
   mkdirSync(dir, { recursive: true });
-  if (process.env.WATCHINGEYE_UPDATE || !existsSync(file)) { writeFileSync(file, png); return; }
+  if (flag('WATCHINGEYE_UPDATE') || !existsSync(file)) { writeFileSync(file, png); return; }
   const a = PNG.sync.read(readFileSync(file)), b = PNG.sync.read(png);
   if (a.width !== b.width || a.height !== b.height) { add({ ...at, source: 'visual', kind: 'visual-change', severity: 'info', message: `Size changed from ${a.width}x${a.height} to ${b.width}x${b.height}` }); return; }
   const out = new PNG({ width: a.width, height: a.height });
