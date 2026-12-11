@@ -28,4 +28,5 @@ export type ReproRecord = {
     message: string;
     selector?: string;
     prefix: Step[];
+    slow?: boolean;
 };

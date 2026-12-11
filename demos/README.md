@@ -78,3 +78,22 @@ Four agents built these demos in parallel against watchingeye 0.1.0 (commit d55d
 | No route discovery or broken links | docs | Opt-in `discover`, `broken-link` |
 
 Still open, logged in the FRICTION files: checks across actions (double submit, focus lost after a dialog, the same screen after a reload, item counts kept across a drag, listener and heap growth per navigation); claim rules (a "7 of 8 healthy" count that disagrees with the marks, success words in any colour); evidence from the page's own API responses; locale checks (raw message keys, untranslated strings); axe and contrast in hover and focus states; full-page contact sheets.
+
+## Second round: probes
+
+Four of the expected misses were bugs that only show across two actions. They moved to planted. The probes catch three of them reliably; the fourth (the rename) only when the monkey gets to rename a column:
+
+| Demo | Bug | Probe | Finding |
+|---|---|---|---|
+| kanban-board | A card dropped into an empty column is lost | kept count (dragged onto the empty column's own list or its "+") | `item-lost` |
+| kanban-board | A renamed column reverts after a reload | reload; counted only if the lost text is a name the monkey typed. Otherwise a known miss: the rename sits in a menu that planted bug #1 hides | `reload-differs` |
+| checkout-wizard | Closing the confirm dialog drops focus to the page | focus return (the dialog has no role: focus moved into new content) | `focus-lost` |
+| checkout-wizard | A double click on Place order places two orders | double submit (`probes: { submit: /place order/i }`) | `double-submit` |
+
+What building them turned up in the library:
+- **Unique selectors.** Drop targets and controls first had selectors like `section.column > button.add`, which match every column, so replays pressed the first one. Controls now get a path by position when their selector isn't unique, and the position is left out of a problem's id.
+- **Reload compares around the action.** Comparing a reload against "the page as it loaded" flagged a board drawn mid-route, a "Saving…" line and a validation message. It now compares only what the last (saving) action changed. Text ending in an ellipsis is progress, and a place that was already there, hidden or empty, is page state.
+- **Cancelled responses still count.** A double submit counts requests that weren't refused. The page navigated after the first order, which cancelled the second response, but the server had already taken both orders.
+- **Native dragging.** Links are natively draggable. Only `draggable="true"` makes an item, and a drag that navigates is not counted.
+
+The renamed-column bug is only reached when the monkey opens the column menu, and planted bug #1 (that menu sits under the sticky header) gets in the way. In one run, a `reload-differs` came from switching boards quickly instead (listed as `R1` in `expect.mjs`). `route()` has no guard against overlapping calls, so a board that finished loading late could be drawn over the newer URL. That race looks like a real, unplanted bug, but its replay did not reproduce it, so it is unconfirmed.

@@ -41,4 +41,6 @@ export default defineEye({
   ready: (page) => page.locator('main[data-ready]').waitFor(),
   // The default avoid list matches "pay" in "Continue to payment" and "remove": see FRICTION.md.
   monkey: { avoid: /place order/i, words: [...DEFAULT_WORDS, '🛒🔥', '99999999999999999999', '\u200b'] },
+  // Place order is pressed only as a double click, to check it places one order.
+  probes: { submit: /place order/i },
 });

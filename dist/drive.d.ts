@@ -2,8 +2,12 @@ import type { Page } from '@playwright/test';
 import { type Eye } from './config.js';
 import { type Finding } from './findings.js';
 import type { Step } from './replay.js';
+import { type Prober, type ProbeOptions } from './probes.js';
+import type { Graph } from './coverage.js';
 /** Open a URL and wait until the app says it is drawn (the eye's `ready`), then for the network to calm. */
 export declare function openAndWait(page: Page, url: string, eye?: Pick<Eye, 'ready'>): Promise<void>;
+/** After a reload: the eye's own ready, then a quiet network. */
+export declare function readyAgain(page: Page, eye?: Pick<Eye, 'ready'>): Promise<void>;
 /**
  * Tab through the page: every stop should be a visible element with a visible focus mark. Reports the stops
  * that are not, once each.
@@ -35,6 +39,11 @@ export type MonkeyOptions = {
     home?: string;
     /** Every action as data, with the time it was taken: what a finding is shrunk and replayed from. */
     steps?: Step[];
+    /** Checks across actions (reload, focus, drag count, undo, double submit), and which to run. */
+    probe?: Prober;
+    probes?: ProbeOptions;
+    /** Screens and controls reached: when given, the monkey drives toward controls it has not pressed yet. */
+    graph?: Graph;
 };
 /**
  * Drive the page at random for `steps` actions: clicks on what is on screen, typing into fields, Escape and

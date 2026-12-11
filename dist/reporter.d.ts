@@ -1,3 +1,4 @@
+import { type CoverageSummary } from './coverage.js';
 import type { FullResult, Reporter, TestCase, TestResult } from '@playwright/test/reporter';
 import { type Merged, type StateRecord } from './findings.js';
 import { type Diff } from './history.js';
@@ -24,4 +25,4 @@ export declare function summarise(o?: {
     skipped?: string[];
 }): Promise<void>;
 /** The report as Markdown: every problem, worst first, with the tools that saw it and its screenshot. */
-export declare function report(merged: Merged[], states: StateRecord[], raw: number, title?: string, skipped?: string[], diff?: Diff): string;
+export declare function report(merged: Merged[], states: StateRecord[], raw: number, title?: string, skipped?: string[], diff?: Diff, coverage?: CoverageSummary[]): string;

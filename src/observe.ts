@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import pixelmatch from 'pixelmatch';
 import { PNG } from 'pngjs';
@@ -9,6 +9,7 @@ import { palette, parseColor, type Palette } from './color.js';
 import { DEFAULT_AXE_TAGS, flag, scrub, type App, type Eye, type Truth } from './config.js';
 import { baselinesDir, type Finding, record, runDir } from './findings.js';
 import { installEye, type InPageOptions, type Seen } from './inpage.js';
+import { checkStyle } from './style.js';
 import { claimedAge_ms, countClaims, type Fact, factsFrom, namedIn, successWords } from './facts.js';
 
 export type ObserveOptions = {
@@ -31,7 +32,7 @@ export type ObserveOptions = {
 };
 
 /** The parts of an eye the observer needs: a whole eye works, and so does a bare theme. */
-export type Looks = Pick<Eye, 'theme'> & Partial<Pick<Eye, 'evidence' | 'ignore' | 'tipAttrs' | 'axe' | 'secrets' | 'ready' | 'layers'>>;
+export type Looks = Pick<Eye, 'theme'> & Partial<Pick<Eye, 'evidence' | 'ignore' | 'tipAttrs' | 'axe' | 'secrets' | 'ready' | 'layers' | 'style'>>;
 
 type Add = (f: Omit<Finding, 'scenario' | 'test'>) => void;
 /** What the page's own API responses said, by path: the facts of the last good response, and when a refresh last failed. */
@@ -50,6 +51,7 @@ export function inPageOptions(looks: Looks): InPageOptions {
     secrets: looks.secrets ?? ['token'],
     layers: (looks.layers ?? []).join(', '),
     claimWords: looks.evidence ? successWords(looks.evidence.passWords).source : null,
+    styleScan: !!looks.style || flag('WATCHINGEYE_STYLE_SCAN'),
   };
 }
 
@@ -126,6 +128,8 @@ export async function observe<A extends App>(page: Page, looks: Looks | Eye<A>, 
       await chain;
     },
     async done() { await this.snap(); closed = true; await chain; },
+    /** Wait for the checks in progress (before reloading the page under them). */
+    async idle() { await chain; },
     states: () => seen.size,
   };
 }
@@ -217,13 +221,23 @@ async function capture(page: Page, sig: string, ctx: Ctx, add: Add, pre?: Seen) 
     }
   }
   checkClaims(m, ctx, add, at, truthBefore, looks.evidence?.scopeOf?.(new URL(page.url())));
+  // The declared style: type, spacing and radius off its scales. And what is in use, for `style --infer`.
+  if (m.style && looks.style && typeof looks.style === 'object') checkStyle(m.style, looks.style, (f) => add({ ...at, ...f }));
+  if (m.style && flag('WATCHINGEYE_STYLE_SCAN')) {
+    mkdirSync(runDir(), { recursive: true });
+    appendFileSync(join(runDir(), 'style.jsonl'), `${JSON.stringify({ url: scrub(page.url(), secrets), ground: looks.theme.ground, scan: m.style, colors: m.colors.map((c) => ({ value: c.value, prop: c.prop, count: c.count })) })}\n`);
+  }
+  // Elements already reported for their colour are masked from the pixel scan: it is for colours the DOM does not
+  // explain (canvases, images), and anti-aliased edges of reported text would only invent other hues.
+  const reported: { x: number; y: number; w: number; h: number }[] = [];
   for (const c of m.colors) {
     const v = parseColor(c.value); if (!v) continue;
     const bad = pal.offPalette(pal.overGround(v));
+    if (bad) reported.push(...(c.boxes ?? [c.box]));
     if (bad) add({ ...at, source: 'invariants', kind: bad.forbidden ? 'forbidden-colour' : 'off-palette', severity: bad.forbidden ? 'high' : 'low', selector: c.selector, box: c.box, message: `${bad.hue} ${c.prop} ${c.value} (on ${c.count} element${c.count > 1 ? 's' : ''}) is not a theme colour` });
   }
   // A screenshot taken after the page moved on is not the measured screen: skip the pixel scan on it.
-  if (!late) pixels(png, vp, pal, add, at, m.ignored ?? []);
+  if (!late) pixels(png, vp, pal, add, at, [...(m.ignored ?? []), ...reported]);
   if (o.axe !== false) {
     try {
       let axe = new AxeBuilder({ page }).exclude('canvas');

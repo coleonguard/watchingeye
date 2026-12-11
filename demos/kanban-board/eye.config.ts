@@ -36,7 +36,7 @@ export default defineEye({
       const b = await board(app, 'Empty', [['Todo', []], ['Doing', []], ['Done', []]]);
       return ['/', `/b/${b.id}`];
     } },
-    { name: 'fresh', about: 'A small sprint board and a second board', setup: async (app) => {
+    { name: 'fresh', about: 'A small sprint board (one column empty) and a second board', monkey: true, setup: async (app) => {
       const b = await small(app); await other(app);
       return ['/', `/b/${b.id}`];
     } },

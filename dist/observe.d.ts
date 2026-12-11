@@ -21,7 +21,7 @@ export type ObserveOptions = {
     sink?: (f: Finding) => void;
 };
 /** The parts of an eye the observer needs: a whole eye works, and so does a bare theme. */
-export type Looks = Pick<Eye, 'theme'> & Partial<Pick<Eye, 'evidence' | 'ignore' | 'tipAttrs' | 'axe' | 'secrets' | 'ready' | 'layers'>>;
+export type Looks = Pick<Eye, 'theme'> & Partial<Pick<Eye, 'evidence' | 'ignore' | 'tipAttrs' | 'axe' | 'secrets' | 'ready' | 'layers' | 'style'>>;
 export declare function inPageOptions(looks: Looks): InPageOptions;
 /**
  * Watch a page for its whole life: every time it settles in a state not seen before, screenshot it and check
@@ -31,6 +31,8 @@ export declare function observe<A extends App>(page: Page, looks: Looks | Eye<A>
     /** Check the page as it is now, even if it never went quiet. `again` checks it even if it looks unchanged. */
     snap(again?: boolean): Promise<void>;
     done(): Promise<void>;
+    /** Wait for the checks in progress (before reloading the page under them). */
+    idle(): Promise<void>;
     states: () => number;
 }>;
 export type Observer = Awaited<ReturnType<typeof observe>>;

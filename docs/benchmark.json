@@ -1,0 +1,124 @@
+{
+  "seeds": "config",
+  "rules": [
+    {
+      "rule": "axe:button-name",
+      "planted": 2,
+      "found": 2,
+      "reported": 2,
+      "known": 2
+    },
+    {
+      "rule": "axe:image-alt",
+      "planted": 1,
+      "found": 1,
+      "reported": 1,
+      "known": 1
+    },
+    {
+      "rule": "axe:label",
+      "planted": 1,
+      "found": 1,
+      "reported": 1,
+      "known": 1
+    },
+    {
+      "rule": "clipped",
+      "planted": 1,
+      "found": 1,
+      "reported": 1,
+      "known": 1
+    },
+    {
+      "rule": "covered",
+      "planted": 7,
+      "found": 7,
+      "reported": 12,
+      "known": 12
+    },
+    {
+      "rule": "double-submit",
+      "planted": 1,
+      "found": 1,
+      "reported": 1,
+      "known": 1
+    },
+    {
+      "rule": "focus-lost",
+      "planted": 1,
+      "found": 1,
+      "reported": 1,
+      "known": 1
+    },
+    {
+      "rule": "forbidden-colour",
+      "planted": 1,
+      "found": 1,
+      "reported": 1,
+      "known": 1
+    },
+    {
+      "rule": "item-lost",
+      "planted": 1,
+      "found": 1,
+      "reported": 1,
+      "known": 1
+    },
+    {
+      "rule": "modal-leak",
+      "planted": 0,
+      "found": 0,
+      "reported": 1,
+      "known": 1
+    },
+    {
+      "rule": "offscreen",
+      "planted": 0,
+      "found": 0,
+      "reported": 1,
+      "known": 1
+    },
+    {
+      "rule": "page-error",
+      "planted": 3,
+      "found": 3,
+      "reported": 3,
+      "known": 3
+    },
+    {
+      "rule": "pass-not-backed",
+      "planted": 8,
+      "found": 8,
+      "reported": 5,
+      "known": 5
+    },
+    {
+      "rule": "reload-differs",
+      "planted": 1,
+      "found": 0,
+      "reported": 0,
+      "known": 0
+    },
+    {
+      "rule": "sideways-scroll",
+      "planted": 1,
+      "found": 1,
+      "reported": 3,
+      "known": 3
+    },
+    {
+      "rule": "stale-claim",
+      "planted": 1,
+      "found": 1,
+      "reported": 1,
+      "known": 1
+    },
+    {
+      "rule": "text-overlap",
+      "planted": 5,
+      "found": 5,
+      "reported": 6,
+      "known": 6
+    }
+  ]
+}

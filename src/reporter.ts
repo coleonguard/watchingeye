@@ -1,3 +1,4 @@
+import { Graph, summarise as covSummary, type CoverageSummary, type GraphJSON } from './coverage.js';
 import type { FullResult, Reporter, TestCase, TestResult } from '@playwright/test/reporter';
 import { chromium } from '@playwright/test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -53,7 +54,16 @@ export async function summarise(o: { title?: string; failed?: string[]; skipped?
   if (diff) writeFileSync(join(run, 'diff.json'), JSON.stringify(diff, null, 2));
   saveRun(out(), now);
   writeFileSync(join(run, 'findings.json'), JSON.stringify(merged, null, 2));
-  writeFileSync(join(run, 'report.md'), report(merged, states, raw.length, o.title ?? process.env.WATCHINGEYE_TITLE, o.skipped ?? [], diff));
+  // What the monkey reached, per scenario, across its seeds.
+  const covDir = join(run, 'coverage');
+  const graphs: Record<string, Graph[]> = {};
+  if (existsSync(covDir)) for (const file of readdirSync(covDir).filter((x) => x.endsWith('.json'))) {
+    const j = JSON.parse(readFileSync(join(covDir, file), 'utf8')) as GraphJSON & { scenario: string };
+    (graphs[j.scenario] ??= []).push(Graph.from(j));
+  }
+  const coverage = covSummary(graphs);
+  if (coverage.length) writeFileSync(join(run, 'coverage.json'), JSON.stringify(coverage, null, 2));
+  writeFileSync(join(run, 'report.md'), report(merged, states, raw.length, o.title ?? process.env.WATCHINGEYE_TITLE, o.skipped ?? [], diff, coverage));
   const pages = await sheets(merged, raw, states);
   const count = (s: string) => merged.filter((f) => f.severity === s).length;
   console.log(`\nwatchingeye: ${states.length} states, ${merged.length} problems (high ${count('high')}, medium ${count('medium')}, low ${count('low')}, info ${count('info')})`);
@@ -62,7 +72,7 @@ export async function summarise(o: { title?: string; failed?: string[]; skipped?
 }
 
 /** The report as Markdown: every problem, worst first, with the tools that saw it and its screenshot. */
-export function report(merged: Merged[], states: StateRecord[], raw: number, title = 'UI sweep', skipped: string[] = [], diff?: Diff) {
+export function report(merged: Merged[], states: StateRecord[], raw: number, title = 'UI sweep', skipped: string[] = [], diff?: Diff, coverage: CoverageSummary[] = []) {
   const lines = [`# ${title}`, '', `${states.length} screens checked across ${new Set(states.map((s) => s.scenario)).size} scenarios; ${raw} sightings merged into ${merged.length} problems.`, ''];
   const by = new Map<string, number>();
   for (const f of merged) for (const s of f.sources) by.set(s, (by.get(s) ?? 0) + 1);
@@ -70,8 +80,10 @@ export function report(merged: Merged[], states: StateRecord[], raw: number, tit
   if (diff) {
     const n = (k: keyof Diff) => diff[k].length;
     lines.push('## Since the last run', '', `${n('new')} new, ${n('fixed')} fixed, ${n('regressed')} back again, ${n('still')} still there, ${n('flaky')} flaky, ${n('notChecked')} not checked (their pages were not reached).`, '');
-    const list = (head: string, fs: Merged[]) => { if (fs.length) lines.push(`${head}:`, ...fs.map((f) => `- \`${f.id}\` ${f.kind}${f.selector ? ` \`${f.selector}\`` : ''} — ${f.message.slice(0, 120)}`), ''); };
-    list('New', diff.new); list('Back again', diff.regressed); list('Fixed', diff.fixed); list('Not checked', diff.notChecked); list('Flaky', diff.flaky);
+    const list = (head: string, fs: Merged[], how?: (f: Merged) => string) => { if (fs.length) lines.push(`${head}:`, ...fs.map((f) => `- \`${f.id}\` ${f.kind}${f.selector ? ` \`${f.selector}\`` : ''} — ${f.message.slice(0, 120)}${how ? how(f) : ''}`), ''); };
+    // Not checked says how it was reached before: the scenarios (and tests) to run, or seed, to reach it again.
+    const reach = (f: Merged) => `\n  - last reached by ${f.scenarios.map((x) => `\`${x}\``).join(', ')}${f.test ? ` (${f.test})` : ''} at ${f.places.slice(0, 3).join(', ')}: run ${f.scenarios.length > 1 ? 'one of those scenarios' : 'that scenario'} again, or seed one that reaches it`;
+    list('New', diff.new); list('Back again', diff.regressed); list('Fixed', diff.fixed); list('Not checked', diff.notChecked, reach); list('Flaky', diff.flaky);
   }
   for (const sev of ['high', 'medium', 'low', 'info'] as const) {
     const fs = merged.filter((f) => f.severity === sev);
@@ -89,6 +101,17 @@ export function report(merged: Merged[], states: StateRecord[], raw: number, tit
     lines.push('');
   }
   // What did not run says how much a quiet report is worth.
+  if (coverage.length) {
+    // How much the monkey reached: a quiet report means little if it pressed a fraction of the controls.
+    lines.push('## Coverage (monkey)', '');
+    for (const c of coverage) {
+      const pct = c.seen ? Math.round((100 * c.pressed) / c.seen) : 0;
+      lines.push(`- \`${c.scenario}\`: ${c.screens} screens, ${c.pressed} of ${c.seen} controls pressed (${pct}%)${c.avoided.length ? `; ${c.avoided.length} avoided on purpose (${c.avoided.slice(0, 4).map((x) => x.split('|')[1]).join(', ')})` : ''}`);
+      for (const n of c.never.slice(0, 8)) lines.push(`  - never pressed on ${n.url}: ${n.controls.slice(0, 6).map((x) => `"${x.split('|')[1]}"`).join(', ')}${n.controls.length > 6 ? `, and ${n.controls.length - 6} more` : ''}`);
+      if (c.never.length > 8) lines.push(`  - and ${c.never.length - 8} more screens with controls never pressed`);
+    }
+    lines.push('');
+  }
   if (skipped.length) lines.push('## Not run', '', ...skipped.map((x) => `- ${x}`), '');
   return lines.join('\n');
 }

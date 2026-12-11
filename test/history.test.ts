@@ -105,3 +105,12 @@ describe('the run summary', () => {
     expect(text).toContain(`\`${stableId(f({ selector: '#fresh' }))}\``);
   });
 });
+
+import { stableId as sid } from '../src/findings.js';
+import { describe as d2, expect as e2, it as i2 } from 'vitest';
+d2('ids and positions', () => {
+  i2('one problem on the third and the fourth "+" of a row is one problem', () => {
+    const f = (n: number) => ({ scenario: 's', source: 'monkey', kind: 'covered', severity: 'medium' as const, message: 'Clicking "+" hits <div> instead', selector: `#main > div > section:nth-of-type(${n}) > button` });
+    e2(sid(f(3))).toBe(sid(f(4)));
+  });
+});

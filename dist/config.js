@@ -1,8 +1,16 @@
+import { loadStyle, themeOf } from './style.js';
 import { fileURLToPath } from 'node:url';
+import { dirname, isAbsolute, resolve } from 'node:path';
 /** Identity, for type inference in the eye's config file. */
-export function defineEye(eye) {
+export function defineEye(input) {
     // Replay specs import the eye: remember the file that defined it (WATCHINGEYE_EYE overrides).
     const file = process.env.WATCHINGEYE_EYE ?? callerFile();
+    // A style spec by path is read relative to the eye's file; it gives the theme and the tip attribute.
+    const style = typeof input.style === 'string' ? loadStyle(isAbsolute(input.style) || !file ? input.style : resolve(dirname(file), input.style)) : input.style;
+    const theme = input.theme ?? (style ? themeOf(style) : undefined);
+    if (!theme)
+        throw new Error('defineEye: give a theme, or a style spec (style.yaml) with colors');
+    const eye = { ...input, theme, ...(style ? { style } : {}), ...(!input.tipAttrs && style?.tips ? { tipAttrs: [style.tips.attr, 'title', 'aria-label'] } : {}) };
     if (file && !eye.file)
         Object.defineProperty(eye, 'file', { value: file, enumerable: false });
     return eye;

@@ -156,3 +156,84 @@ These are run by the monkey at random points (seeded) and by the route sweep onc
 - **Change:** the monkey now picks among the least-pressed controls 70% of the time.
 - **Self-test:** a six-step wizard behind six always-present buttons is finished in 3 of 3 seeds, against 1 of 3 with uniform random choice.
 - **Still to do:** the screen graph, and the coverage report.
+
+## Roadmap (owner, 2026-12-10)
+
+The narrow claim: **watchingeye tells you when your UI lies, and hands you a test that proves it.** Everything else serves that. In order, because an agent loop on flaky replays would automate noise:
+
+1. **Solid:**
+   - green CI on Linux;
+   - faster, more reliable shrinking (parallel replays, tail first, a slow second try before "flaky");
+   - claims tested on a real app (Copperline), to see whether guessed facts hold up outside the demos.
+2. **Probes that span several actions (#3):** reload consistency, double submit, focus return, a kept count across drag, undo. Each failure comes out as a minimal spec through the replay machinery.
+3. **Coverage (#4):** a screen and control graph, driving toward untried controls, and a "never reached" report. "Not checked" in the run diff becomes "not checked, and here is what to seed".
+4. **Agent loop (#6):** `sweep`, `findings --new`, `replay <id>` and `verify <id>` as a CLI, then MCP.
+5. **Public benchmark (#7):** recall and precision per rule, including third-party apps with seeded bugs, with the table published from CI.
+
+**Avoid:**
+- an LLM inside the engine;
+- visual-diff features;
+- more single-screen rules for their own sake.
+
+## Then: style specifications
+
+A style spec is a declared design system in one file. Agents build from it, and watchingeye checks conformance to it. This is a declared spec checked against what is drawn, not another set of opinions. Copperline's style (minimal, white the only accent, no purple or clay, hover tips in `data-tip`, stale or missing shown as unknown) reduces to one naturally.
+
+Sketch (to be designed when its turn comes):
+
+```yaml
+# style.yaml
+name: copperline
+colors:
+  ground: "#0E0F11"
+  surfaces: ["#16181B", "#1D2024"]
+  text: ["#ECECEC", "#9A9EA5"]
+  accents: { white: "#FFFFFF" }
+  forbidden: [purple, orange]
+type:   { families: [Inter], sizes: [12, 13, 14, 16, 20, 24], weights: [400, 500, 600] }
+space:  [4, 8, 12, 16, 24, 32]   # padding, margin, gap
+radii:  [0, 4, 6, 8]
+tips:   { attr: data-tip }
+claims: { unknown: "missing or stale data shows as unknown, never as pass" }
+principles:                       # for the reviewer agent, not machine-checked
+  - "Minimal: one accent, no decoration that carries no meaning."
+```
+
+How it is used:
+- **One source, three consumers.** `defineEye({ style: 'style.yaml' })` replaces `theme`. The same file generates CSS tokens (or Tailwind config) that agents build with, and fills the reviewer template's rules.
+- **Conformance rules from the file:**
+  - colours (as today, from the file);
+  - font family, size and weight off the scale;
+  - spacing and radius off the scale;
+  - tips in the wrong attribute.
+
+  Each is planted by the self-test, as today.
+- **Infer a draft.** `watchingeye style --infer` sweeps an existing app, clusters the values it actually uses, and writes a draft spec with the outliers listed. A person edits it, and from then on it is enforced. Copperline is the first app to go through this.
+- **The agent loop.** A coding agent gets the spec plus `verify`. "Build this screen to style.yaml" then has a machine answer, not only a reviewer's opinion.
+
+## Built (roadmap round 2), and rulings
+
+- **Shrinking** (`shrink()` in `replay.ts`):
+  - It replays the whole sequence. If the problem doesn't show, it replays once more slowly (600 ms between steps); a spec that needed the slow pace keeps its waits.
+  - Then it tries the last 1, 2, 4… steps, then runs ddmin on what's left.
+  - Candidates run `parallel` at a time (default 3), each in a fresh app.
+  - Ruling: **no app reuse across replays.** Steps change server state (a moved card stays moved), so a shared app would make replays depend on each other and turn a flaky reproduction into a wrong one.
+- **Probes** (`probes.ts`): reload, kept count, focus return, undo, and double submit (opt-in).
+  - They run inside the monkey and as replay steps, so a probe finding shrinks into a spec like any other.
+  - Ruling: the reload probe compares **by position against the page as it loaded**, not bags of words, and ignores positions that held hidden text at load. A drawer that a reload closes is page state, not lost data; mutation-tested.
+  - Ruling: double submit is **opt-in per control regex** and overrides `avoid`: it presses a control the person marked as dangerous, so the person must ask for it.
+  - Ruling: a dialog is a dialog role, **or** new content that a click moved focus into. Hand-rolled dialogs often have no role, and the checkout demo's doesn't.
+- **Coverage** (`coverage.ts`):
+  - The graph is screens (signatures) as nodes and controls pressed as edges.
+  - The monkey mostly presses what it has not pressed on this screen; if nothing is left, it takes the first step of the shortest known way to a screen that has some.
+  - The report shows controls pressed out of controls seen, what was never pressed, and what `avoid` kept it from.
+  - "Not checked" names the scenario and test that reached the problem last time.
+- **CLI and MCP** (`agent.ts`, `cli.ts`): `sweep`, `findings`, `show`, `replay`, `verify` and `style --infer`. The MCP server is the same verbs over stdio JSON-RPC.
+  - Ruling: **no MCP SDK dependency**. The protocol subset (initialize, tools/list, tools/call, ping) is small, and a dependency would mean a download and a supply chain for a dev tool.
+  - Exit codes are for agents: `verify` gives 0 gone, 1 still there, 2 not checked.
+- **Benchmark** (`bin/bench.mjs`, `docs/BENCHMARK.md`): per-rule recall and precision over the demos, plus replay rate, median shrunk length and coverage per app. CI runs `--check` against `docs/benchmark.json`.
+  - Ruling: tolerated library false positives **count against precision**; they are only tolerated by the pass/fail gate.
+  - Not done: third-party apps with seeded bugs, and a gremlins.js/axe comparison column. Both need downloads, which wait for the owner's go-ahead.
+- **Style specs** (`style.ts`): `style.yaml` gives the theme, the tip attribute and the type, family, spacing and radius scales. `style --infer` drafts one from a route sweep.
+  - Ruling: a **YAML subset parser** rather than a dependency, for the same reason as MCP.
+  - Ruling: severity is **low** for off-scale values (cosmetic, often many) and **medium** for a wrong font family (a different typeface on screen).

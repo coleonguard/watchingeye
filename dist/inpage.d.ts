@@ -43,6 +43,7 @@ export type Seen = {
         selector: string;
         count: number;
         box: Box;
+        boxes?: Box[];
     }[];
     pass: {
         selector: string;
@@ -59,6 +60,11 @@ export type Seen = {
         scope?: string;
         context: string;
     }[];
+    /** Type, spacing and radius values in use, when a style spec is checked or inferred. */
+    style?: Record<'size' | 'weight' | 'family' | 'space' | 'radius', Record<string, {
+        count: number;
+        selector: string;
+    }>>;
     brokenImages: {
         selector: string;
         src: string;
@@ -92,5 +98,7 @@ export type InPageOptions = {
     layers?: string;
     /** Success words (a regex source, case-insensitive), or null when the app has no evidence to check claims against. */
     claimWords?: string | null;
+    /** Measure type, spacing and radius values (for a style spec). */
+    styleScan?: boolean;
 };
 export declare function installEye(o: InPageOptions): void;

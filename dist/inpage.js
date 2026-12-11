@@ -8,6 +8,12 @@ export function installEye(o) {
     if (w.__eyeInstalled)
         return;
     w.__eyeInstalled = true;
+    // Writes to storage count as "the app saved something": the reload probe follows them.
+    w.__eyeWrites = 0;
+    for (const name of ['setItem', 'removeItem']) {
+        const orig = Storage.prototype[name];
+        Storage.prototype[name] = function (...args) { w.__eyeWrites++; return orig.apply(this, args); };
+    }
     const IGNORE = ['canvas', '[data-eye-ignore]', o.ignore].filter(Boolean).join(', ');
     const CLAIM = o.claimWords ? new RegExp(`${o.claimWords}|\\b\\d+\\s*(of|/)\\s*\\d+\\s+\\w+|\\b\\d+\\s+(\\w+\\s+)?(failing|passing|healthy|down|failed|passed)\\b|\\bago\\b|\\bjust now\\b`, 'i') : null;
     const INTERACTIVE = 'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=menuitem], [role=tab], [role=link], [role=checkbox], [role=switch], [role=option], [tabindex]:not([tabindex="-1"])';
@@ -245,10 +251,14 @@ export function installEye(o) {
                 return;
             const k = `${value}|${prop}`;
             const had = colors.get(k);
-            if (had)
+            const b = box(el.getBoundingClientRect());
+            if (had) {
                 had.count++;
+                if (had.boxes.length < 40)
+                    had.boxes.push(b);
+            }
             else
-                colors.set(k, { value, prop, selector: selectorOf(el), count: 1, box: box(el.getBoundingClientRect()) });
+                colors.set(k, { value, prop, selector: selectorOf(el), count: 1, box: b, boxes: [b] });
         };
         for (const el of all.slice(0, 3000)) {
             const st = getComputedStyle(el);
@@ -265,6 +275,43 @@ export function installEye(o) {
             }
         }
         seen.colors = [...colors.values()];
+        // Type, spacing and radius in use, for a style spec: each distinct value, how often, and where first.
+        if (o.styleScan) {
+            const sc = { size: {}, weight: {}, family: {}, space: {}, radius: {} };
+            const put = (k, v, el) => { const u = sc[k][v]; if (u)
+                u.count++;
+            else
+                sc[k][v] = { count: 1, selector: selectorOf(el) }; };
+            for (const el of all.slice(0, 3000)) {
+                if (o.ignore && el.closest(o.ignore))
+                    continue;
+                const r = el.getBoundingClientRect();
+                if (r.width < 1 || r.height < 1)
+                    continue;
+                const st = getComputedStyle(el);
+                if (st.visibility === 'hidden')
+                    continue;
+                if (ownText(el)) {
+                    put('size', st.fontSize, el);
+                    put('weight', st.fontWeight, el);
+                    put('family', st.fontFamily, el);
+                }
+                for (const v of [st.paddingTop, st.paddingRight, st.paddingBottom, st.paddingLeft, st.marginTop, st.marginRight, st.marginBottom, st.marginLeft])
+                    if (v && parseFloat(v) !== 0 && v.endsWith('px'))
+                        put('space', v, el);
+                if (/flex|grid/.test(st.display))
+                    for (const v of [st.rowGap, st.columnGap])
+                        if (v && v !== 'normal' && parseFloat(v) !== 0)
+                            put('space', v, el);
+                // A corner only shows where there is a background or a border to round.
+                const drawn = (rgb(st.backgroundColor)?.a ?? 0) > 0.05 || parseFloat(st.borderTopWidth) > 0;
+                if (drawn)
+                    for (const v of [st.borderTopLeftRadius, st.borderTopRightRadius, st.borderBottomRightRadius, st.borderBottomLeftRadius])
+                        if (v.endsWith('px') && parseFloat(v) !== 0)
+                            put('radius', v, el);
+            }
+            seen.style = sc;
+        }
         // Words drawn on top of other words, compared line by line (a wrapped paragraph's box covers its bold words,
         // its lines do not), including a parent's own text against a child's.
         const runs = [];

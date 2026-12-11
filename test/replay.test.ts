@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ddmin, specFor, type Step } from '../src/replay.js';
+import { ddmin, shrink, specFor, type Step } from '../src/replay.js';
 
 describe('shrinking a sequence of actions (ddmin)', () => {
   const needs = (...want: number[]) => async (xs: number[]) => want.every((w) => xs.includes(w));
@@ -44,7 +44,7 @@ describe('the replay spec', () => {
     expect(text).toContain(`await at(page, { role: 'textbox', name: 'Search' }).fill("O'Brien");`);
     expect(text).toContain("await at(page, { css: 'select#lang' }).selectOption('de');");
     expect(text).toContain("await page.keyboard.press('Escape');");
-    expect(text).toContain("await at(page, { role: 'listitem', name: 'Card 1' }).dragTo(at(page, { css: 'section#done' }));");
+    expect(text).toContain(`await eye_.probe.drag(at(page, { role: 'listitem', name: 'Card 1' }), at(page, { css: 'section#done' }), 'listitem["Card 1"]');`);
     expect(text).toContain('await page.mouse.click(120, 300);');
     expect(text).toContain("await eye_.expectNo('ab12cd34ef');");
     expect(text).toContain('// covered: Resume polling is under aside#drawer');
@@ -58,5 +58,33 @@ describe('the replay spec', () => {
 describe('goto steps', () => {
   it('are written relative to the app the spec starts', () => {
     expect(specFor({ id: 'x', kind: 'k', message: 'm', scenario: 's', steps: [{ op: 'goto', url: '/?token=dev' }], eyeImport: './e.ts' })).toContain("await page.goto(new URL('/?token=dev', page.url()).href);");
+  });
+});
+
+describe('shrink: tail first, in parallel', () => {
+  it('tries the steps right before the finding first, so a bug in the last few steps costs a few replays', async () => {
+    let calls = 0;
+    const r = await shrink([...Array(60).keys()], async (xs) => { calls++; return xs.includes(58) && xs.includes(59); }, { replays: 30, parallel: 1 });
+    expect(r.items).toEqual([58, 59]);
+    expect(r.reproduced).toBe(true);
+    expect(calls).toBeLessThanOrEqual(10);
+  });
+
+  it('runs replays side by side, never more than `parallel` at once, and keeps the answer the same', async () => {
+    let now = 0, most = 0;
+    const r = await shrink([...Array(32).keys()], async (xs) => { now++; most = Math.max(most, now); await new Promise((ok) => setTimeout(ok, 5)); now--; return xs.includes(3) && xs.includes(20); }, { replays: 100, parallel: 3 });
+    expect(r.items).toEqual([3, 20]);
+    expect(most).toBe(3);
+  });
+
+  it('gives a finding that did not show a second, slower try before calling it flaky', async () => {
+    const paces: boolean[] = [];
+    const r = await shrink([1, 2, 3], async (xs, slow) => { paces.push(!!slow); return !!slow && xs.includes(2); }, { replays: 20, parallel: 1 });
+    expect(paces.slice(0, 2)).toEqual([false, true]);
+    expect(r.reproduced).toBe(true);
+    expect(r.slow).toBe(true);
+    expect(r.items).toEqual([2]);
+    const never = await shrink([1, 2, 3], async () => false, { replays: 20, parallel: 1 });
+    expect(never).toMatchObject({ reproduced: false, tries: 2 });
   });
 });

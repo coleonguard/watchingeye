@@ -1,5 +1,7 @@
 # watchingeye
 
+**watchingeye tells you when your UI lies, and hands you a test that proves it.**
+
 Agentic UI testing for web apps. It puts your app in seeded states and drives it every way it can. Every screen it reaches gets the same checks, against rules nobody writes per feature. The output is one merged report, plus contact sheets that a reviewer agent reads.
 
 It exists so that an AI agent can change a UI and check its own work, and the person doesn't have to catch what broke.
@@ -55,6 +57,92 @@ A screen makes claims: pass marks, success words, counts and "updated" times. Th
 A claim speaks for the facts named near it (as for pass marks, below). With none named, words about the whole page ("all", "operational", "healthy") speak for every fact, and words about one action ("Saved") for none. A count is compared only with a set of facts of the same size, from one response or one scope. Set `evidence.passWords` to replace the success words, and `evidence.maxAge_ms` to make old facts stale.
 
 The self-test plants one bug per rule on a page drawn in your theme. Every rule must catch its bug, or a quiet sweep means nothing. It runs first, in every sweep.
+
+## Checks across actions (probes)
+
+Some lies only show across two actions. While the monkey drives, it also runs these probes:
+
+| Probe | What it does | Finding |
+|---|---|---|
+| Reload | After an action that saved something (a write request, or `localStorage`/`sessionStorage`), reload. Position by position, compare with how the page looked when it loaded: an edit that reverts, an addition that vanishes, or a removal that comes back means the screen showed a change that was never saved. Drawers and panels that a reload closes don't count. | `reload-differs` (high) |
+| Kept count | Drag an item onto a list, including empty ones (found as lists like the one the item is in), and count the items (`[draggable]`, `[role=listitem]`, `[data-eye-item]`) before and after. | `item-lost`, `item-duplicated` (high) |
+| Focus return | When a click opens a dialog, close it with Escape. Focus must go back to the control that opened it, not to the page. A dialog is anything with a dialog role, or new content the click moved focus into. | `focus-lost` (medium) |
+| Undo | When an Undo control appears, press it and compare with the screen before the last action. | `undo-differs` (medium) |
+| Double submit | Off by default. Controls matching `probes.submit` (a regex over their words) are only ever double-clicked. Two identical writes that both succeed are a double submit. These controls are pressed even if `monkey.avoid` matches them, so opt in only where that is safe (a test server). | `double-submit` (high) |
+
+Set them per eye or per scenario with `probes: { reload, focus, count, undo, submit }`. Probe findings shrink into replay specs like any other. In the spec, each step runs the same probe (`eye_.probe.reload()`), so the spec fails while the problem is there.
+
+## Coverage
+
+The monkey keeps a graph:
+- screens (by signature) are the nodes;
+- a control pressed on a screen is an edge to the screen it led to.
+
+It mostly presses controls it has not pressed yet. When a screen has none left, it takes the shortest known way to a screen that does. The report's **Coverage** section gives:
+- per scenario, the screens reached and controls pressed out of controls seen;
+- the controls never pressed, by screen;
+- what `avoid` kept it from.
+
+The graphs are in `run/coverage/`, and the summary is in `run/coverage.json`. A problem that was **not checked** this run says which scenario and test reached it last time, so you know what to run (or seed) to reach it again.
+
+## Style specs
+
+Declare a design system in a `style.yaml` and give it to `defineEye({ style: 'style.yaml' })` (the path is relative to the eye's file). It replaces `theme`:
+
+```yaml
+name: copperline
+colors:
+  ground: "#0E0F11"
+  surfaces: ["#16181B", "#1D2024"]
+  text: ["#ECECEC", "#9A9EA5"]
+  accents: { white: "#FFFFFF" }
+  forbidden: [purple, orange]
+type: { families: [Inter], sizes: [12, 13, 14, 16, 20, 24], weights: [400, 500, 600] }
+space: [4, 8, 12, 16, 24, 32]   # padding, margin, gap (0 is always allowed)
+radii: [0, 4, 6, 8]
+tips: { attr: data-tip }
+principles:                     # for the reviewer: not machine-checked
+  - "Minimal: one accent, no decoration that carries no meaning."
+```
+
+Every screen is checked against it:
+- colours, as with `theme`;
+- `off-family` (medium);
+- `off-scale-type`, `off-scale-weight`, `off-scale-space` and `off-scale-radius` (low), one finding per value, with where it is first used.
+
+Agents can build from the same file, and the reviewer gets its principles.
+
+`watchingeye style --infer` makes a draft from an app you already have. It runs a route sweep that measures every screen and writes `style.draft.yaml`:
+- values used often enough become the scales;
+- the rare ones are listed at the top as outliers.
+
+Edit the draft and name it `style.yaml`, and from then on the eye enforces it.
+
+## CLI and MCP (for agents)
+
+```bash
+npx watchingeye sweep [--scenarios a,b] [--kinds routes,monkey]   # exit 0 nothing new above low, 1 new problems, 2 broken run
+npx watchingeye findings --new [--severity medium] [--json]
+npx watchingeye show <id>                                         # the problem, its screenshot, its replay
+npx watchingeye replay <id>                                       # run its minimal spec: shows or gone
+npx watchingeye verify <id>                                       # exit 0 gone, 1 still there, 2 not checked
+npx watchingeye style --infer
+npx watchingeye mcp                                               # the same verbs as MCP tools on stdio
+```
+
+`--config` names the sweep's Playwright config (default `playwright.config.ts` here). `--out` names its output directory (default `WATCHINGEYE_OUT`, else `.watchingeye` beside the config).
+
+`verify` uses the problem's replay spec when it has one. Otherwise it re-sweeps the scenarios the problem showed in, and says `gone` only if the pages it was on were reached.
+
+The agent loop is: change the code, `sweep`, `findings --new`, fix, `verify <id>`.
+
+For MCP, add to your agent's `.mcp.json`:
+
+```json
+{ "mcpServers": { "watchingeye": { "command": "npx", "args": ["watchingeye", "mcp", "--config", "path/to/playwright.config.ts"] } } }
+```
+
+No model runs inside watchingeye: agents drive it from outside.
 
 ## Use it
 
@@ -152,7 +240,7 @@ The output goes to `out`. Each run starts from an empty `run/` (emptied in the g
 - `run/report.md`: every problem, worst first, with the scenarios and widths it showed in, the tools that saw it, how many elements like it, its screenshot, and a **Not run** list of skipped tests with their reasons. One problem is one kind on one kind of element (selectors compared without attribute values), however many screens, scenarios or widths showed it;
 - `run/findings.json`: the same as data. Each problem has an `id` that stays the same across runs: its kind and the shape of its element (or its message without ids and numbers), whatever scenario, width or page showed it;
 - `run/diff.json`, and a **Since the last run** section: what is new, fixed, back again, still there, flaky (came and went three times in five runs), and not checked. A problem counts as fixed only if this run reached a page it was on. The last 20 runs are kept in `history/`;
-- `run/repro/`: for problems the monkey found, the fewest steps that still show them (found by replaying subsets in a fresh app) as a Playwright spec, `<id>.spec.ts`, that fails while the problem is there. Run them with `npx playwright test -c <out>/run/repro`, and copy the ones you want into your tests. The spec imports your eye from the file that called `defineEye` (set `WATCHINGEYE_EYE` if that is wrong). `monkey.shrink` sets the budget (default 2 problems, 20 replays, 90 s each), and `WATCHINGEYE_NO_SHRINK=1` skips it;
+- `run/repro/`: for problems the monkey found, the fewest steps that still show them (found by replaying subsets in a fresh app) as a Playwright spec, `<id>.spec.ts`, that fails while the problem is there. Run them with `npx playwright test -c <out>/run/repro`, and copy the ones you want into your tests. The spec imports your eye from the file that called `defineEye` (set `WATCHINGEYE_EYE` if that is wrong). Shrinking first replays the whole sequence. If the problem does not show, it replays it once more at a slow pace before calling it flaky, and a spec that needed the slow pace keeps its waits. It then tries the last 1, 2, 4… steps, since the cause is usually just before the finding, and then delta debugging on what is left. Replays run `parallel` at a time, each in a fresh app. `monkey.shrink` sets the budget (default 3 problems, 40 replays, 120 s, 3 in parallel), and `WATCHINGEYE_NO_SHRINK=1` skips it;
 - `run/shots/`: one screenshot per state;
 - `run/monkey/`: each monkey run's steps, written as it goes;
 - `sheets/sheet-N.png`: contact sheets, screens with problems first, with boxes drawn on them;
@@ -208,7 +296,10 @@ pnpm test        # unit tests
 pnpm typecheck
 pnpm example     # build, then self-test and sweep the example app in example/; it must find its one planted bug
 pnpm demos       # sweep the four demo apps in demos/; each must find exactly its planted bugs
+pnpm bench       # the same, rolled up into recall and precision per rule (docs/BENCHMARK.md)
 ```
+
+[docs/BENCHMARK.md](docs/BENCHMARK.md) gives recall and precision per rule on the demo apps, and replay and coverage per app. CI runs `node bin/bench.mjs --check`, which fails if any rule finds fewer planted bugs than the committed baseline.
 
 [demos/](demos/README.md) holds four small apps with planted bugs (a status dashboard, a checkout wizard, a docs site in three languages, a kanban board). Each was built by an agent using only this README, logging every snag in its `FRICTION.md`; those logs drove the library's fixes.
 

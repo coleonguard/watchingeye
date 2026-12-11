@@ -1,6 +1,7 @@
 // After the sweep: every planted bug must be found, and nothing unplanted above `low`.
 // Expected misses are reported, never fail. Run: node demos/docs-site/expect.mjs
 import { readFileSync } from 'node:fs';
+import { benchRecord } from '../bench-record.mjs';
 
 // One problem can show in several scenarios: check each scenario it showed in, against all its messages.
 const perScenario = (fs) => fs.flatMap((f) => (f.scenarios ?? [f.scenario]).map((s) => ({ ...f, _src: f, scenario: s, message: (f.messages ?? [f.message]).join(' | ') })));
@@ -52,6 +53,7 @@ for (const p of planted) {
     return hits.length === 0;
   });
   if (missing.length) failed++;
+  p.found = missing.length === 0;
   console.log(`  ${missing.length ? 'MISSED' : 'found '} #${p.id} ${p.kind} — ${p.what}${missing.length ? ` (not in ${missing.join(', ')})` : ''}`);
 }
 for (const f of found) {
@@ -78,5 +80,10 @@ for (const m of misses) {
 const low = once(found.filter((f) => !used.has(f._src) && !(f.severity === 'high' || f.severity === 'medium')));
 console.log(`other low/info findings: ${low.length} (${[...new Set(low.map((f) => f.kind))].join(', ')})`);
 
+benchRecord(import.meta.url, {
+  planted: planted.map((p) => ({ id: p.id, rule: p.kind, found: p.found })),
+  misses: misses.map((m) => ({ id: m.id, found: !!found.find(m.probe) })),
+  findings: found.filter((f) => f.severity === 'high' || f.severity === 'medium').map((f) => ({ ...f, known: (used.has(f._src) && !f.fp) || misses.some((m) => m.probe(f)) })),
+});
 if (failed) { console.error('docs-site: FAIL'); process.exit(1); }
 console.log(`docs-site: all ${planted.length} planted bugs found, nothing unexpected above low`);

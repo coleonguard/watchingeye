@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { KINDS, tag } from './sweeps.js';
@@ -11,6 +12,9 @@ const literal = (s) => new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
 export function sweepConfig(o) {
     process.env.WATCHINGEYE = '1';
     process.env.WATCHINGEYE_OUT = resolve(o.out);
+    // The CLI asks a config where its output goes (`playwright test --list` with this set).
+    if (process.env.WATCHINGEYE_WHERE)
+        writeFileSync(process.env.WATCHINGEYE_WHERE, resolve(o.out));
     if (o.title)
         process.env.WATCHINGEYE_TITLE = o.title;
     return {

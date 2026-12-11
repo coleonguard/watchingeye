@@ -2,6 +2,8 @@ import type { Page } from '@playwright/test';
 import { DEFAULT_AVOID, DEFAULT_WORDS, scrub, type Eye } from './config.js';
 import { type Finding, record } from './findings.js';
 import type { Step } from './replay.js';
+import { snap, type Prober, type ProbeOptions, type Snap } from './probes.js';
+import type { Graph } from './coverage.js';
 
 /** Open a URL and wait until the app says it is drawn (the eye's `ready`), then for the network to calm. */
 export async function openAndWait(page: Page, url: string, eye?: Pick<Eye, 'ready'>) {
@@ -9,6 +11,12 @@ export async function openAndWait(page: Page, url: string, eye?: Pick<Eye, 'read
   if (eye?.ready) await eye.ready(page, url).catch(() => undefined);
   await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => undefined);
   await page.waitForTimeout(400);
+}
+
+/** After a reload: the eye's own ready, then a quiet network. */
+export async function readyAgain(page: Page, eye?: Pick<Eye, 'ready'>) {
+  if (eye?.ready) await eye.ready(page, page.url()).catch(() => undefined);
+  await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => undefined);
 }
 
 /**
@@ -75,6 +83,11 @@ export type MonkeyOptions = {
   home?: string;
   /** Every action as data, with the time it was taken: what a finding is shrunk and replayed from. */
   steps?: Step[];
+  /** Checks across actions (reload, focus, drag count, undo, double submit), and which to run. */
+  probe?: Prober;
+  probes?: ProbeOptions;
+  /** Screens and controls reached: when given, the monkey drives toward controls it has not pressed yet. */
+  graph?: Graph;
 };
 
 /**
@@ -97,6 +110,10 @@ export async function monkey(page: Page, origin: string, seed: number, steps: nu
   let lastSig = '', same = 0;
   const told = new Set<string>();
   const pressed = new Map<string, number>();
+  const po = o.probes ?? {};
+  const probe = o.probe;
+  let saved = probe ? await probe.writeCount() : 0;
+  let prev: Snap | null = null;
   for (let i = 0; i < steps; i++) {
     // Stuck on one screen (nothing left to open, a dialog it cannot leave): start over from home.
     const sig = await sigNow();
@@ -104,12 +121,31 @@ export async function monkey(page: Page, origin: string, seed: number, steps: nu
     if (same >= 12) { note('stuck: back to the start'); same = 0; did({ op: 'goto', url: rel(home) }); await page.goto(home).catch(() => undefined); continue; }
     if (!page.url().startsWith(origin)) { note('back'); await page.goBack().catch(() => page.goto(origin)); did({ op: 'goto', url: page.url().startsWith(origin) ? rel(page.url()) : '/' }); continue; }
     const stepStart = Date.now();
+    const now = probe ? await snap(page) : null;
+    probe?.see(now);
+    if (probe && now) {
+      // The page saved something since the last reload: sometimes reload and check it kept it.
+      // Only after an action that itself saved something, and not every time: reloads are not exploring.
+      const w = await probe.writeCount();
+      const wrote = w > saved;
+      saved = w;
+      if (po.reload !== false && wrote && r() < 0.3) { did({ op: 'reload' }); await probe.reload(); saved = await probe.writeCount(); note('reload (probe)'); prev = null; continue; }
+      // An Undo appeared: sometimes press it and compare with the screen before the last action.
+      if (po.undo !== false && now.undo && prev && r() < 0.5) {
+        const u = page.getByRole('button', { name: /^undo\b/i }).or(page.getByRole('link', { name: /^undo\b/i })).first();
+        did({ op: 'undo', target: { role: 'button', name: 'Undo' } });
+        await probe.undo(u, 'button["Undo"]', prev).catch(() => undefined);
+        note('undo (probe)'); prev = null; continue;
+      }
+    }
+    prev = now;
     const pick = r();
     if (pick < 0.08) { did({ op: 'press', key: 'Escape' }); await page.keyboard.press('Escape'); note('Escape'); continue; }
     if (pick < 0.13) { did({ op: 'press', key: 'Tab' }); did({ op: 'press', key: 'Enter' }); await page.keyboard.press('Tab'); await page.keyboard.press('Enter'); note('Tab Enter'); continue; }
     // A click can navigate mid-step: then there is nothing to read until the new page loads.
-    const targets = await page.evaluate(([avoidSrc, avoidFlags]) => {
+    let targets = await page.evaluate(([avoidSrc, avoidFlags, subSrc, subFlags]) => {
       const no = new RegExp(avoidSrc, avoidFlags);
+      const sub = subSrc ? new RegExp(subSrc, subFlags) : null;
       // What a person would call the control: its label, aria-label, placeholder or name, on one line.
       const nameOf = (el: HTMLElement) => {
         const f = el as HTMLInputElement;
@@ -133,6 +169,22 @@ export async function monkey(page: Page, origin: string, seed: number, steps: nu
         const n = el.getAttribute('aria-label') || (by ? by.split(/\s+/).map((x) => document.getElementById(x)?.textContent ?? '').join(' ') : '') || (f.labels?.[0]?.textContent ?? '') || (/^(A|BUTTON)$/.test(el.tagName) || el.getAttribute('role') ? el.textContent : '') || el.getAttribute('title') || f.placeholder || '';
         return n.replace(/\s+/g, ' ').trim();
       };
+      // A selector that finds this element and no other: the eye's, if unique, else a path by position (a
+      // replay must press the same "+" the monkey pressed, not the first one on the page).
+      const posPath = (el: Element) => {
+        const parts: string[] = [];
+        for (let e: Element | null = el; e && e !== document.body; e = e.parentElement) {
+          if (e.id) { parts.unshift(`#${CSS.escape(e.id)}`); break; }
+          const same = e.parentElement ? [...e.parentElement.children].filter((x) => x.tagName === e!.tagName) : [];
+          parts.unshift(same.length > 1 ? `${e.tagName.toLowerCase()}:nth-of-type(${same.indexOf(e) + 1})` : e.tagName.toLowerCase());
+        }
+        return parts.join(' > ');
+      };
+      const unique = (el: Element) => {
+        const s = (window as unknown as { __eyeSelectorOf?: (e: Element) => string }).__eyeSelectorOf?.(el) ?? '';
+        try { if (s && document.querySelectorAll(s).length === 1) return s; } catch { /* not a valid selector */ }
+        return posPath(el);
+      };
       const q = 'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=menuitem], [role=tab], [role=option], [role=checkbox], [role=switch]';
       return [...document.querySelectorAll<HTMLElement>(q)].map((el, i) => {
         el.setAttribute('data-monkey', String(i));
@@ -140,21 +192,57 @@ export async function monkey(page: Page, origin: string, seed: number, steps: nu
         const ok = b.width > 2 && b.height > 2 && b.bottom > 0 && b.right > 0 && b.top < innerHeight && b.left < innerWidth && !(el as HTMLButtonElement).disabled;
         const href = el.getAttribute('href') ?? '';
         const said = (el.getAttribute('aria-label') ?? el.textContent ?? '') + ' ' + (el.getAttribute('data-tip') ?? el.getAttribute('title') ?? '');
-        if (no.test(said)) return null;
+        const submit = !!sub && sub.test(said);
+        const avoided = no.test(said) && !submit;
         return ok && !/^https?:/.test(href.replace(location.origin, '')) && !href.includes('/download') && !el.hasAttribute('download')
-          ? { i, tag: el.tagName, type: (el as HTMLInputElement).type ?? '', label: nameOf(el), role: roleOf(el), name: accName(el).slice(0, 120), sel: (window as unknown as { __eyeSelectorOf?: (e: Element) => string }).__eyeSelectorOf?.(el) ?? '', options: el.tagName === 'SELECT' ? (el as HTMLSelectElement).options.length : 0, draggable: el.draggable } : null;
+          ? { i, tag: el.tagName, type: (el as HTMLInputElement).type ?? '', label: nameOf(el), role: roleOf(el), name: accName(el).slice(0, 120), sel: (window as unknown as { __eyeSelectorOf?: (e: Element) => string }).__eyeSelectorOf?.(el) ?? '', pos: unique(el), options: el.tagName === 'SELECT' ? (el as HTMLSelectElement).options.length : 0, draggable: el.getAttribute('draggable') === 'true', submit, avoided } : null;
       }).filter((x) => x !== null);
-    }, [avoid, flags] as const).catch(() => null);
+    }, [avoid, flags, po.submit?.source ?? '', po.submit?.flags ?? ''] as const).catch(() => null);
+    // Where a dragged item can land: lists like the one it is in, empty ones included (a control is not needed).
+    const zones = probe && po.count !== false ? await page.evaluate(() => {
+      // A path by position, so each list is its own target (a class selector would always find the first).
+      const sel = (el: Element) => {
+        const parts: string[] = [];
+        for (let e: Element | null = el; e && e !== document.body; e = e.parentElement) {
+          if (e.id) { parts.unshift(`#${CSS.escape(e.id)}`); break; }
+          const same = e.parentElement ? [...e.parentElement.children].filter((x) => x.tagName === e!.tagName) : [];
+          parts.unshift(same.length > 1 ? `${e.tagName.toLowerCase()}:nth-of-type(${same.indexOf(e) + 1})` : e.tagName.toLowerCase());
+        }
+        return parts.join(' > ');
+      };
+      // The list a card sits in, and what holds that list (an empty list is often zero high: its column is not).
+      const kind = (e: Element) => `${e.tagName}.${[...e.classList].sort().join('.')}`;
+      const kinds = new Set([...document.querySelectorAll('[draggable="true"]')].flatMap((d) => [d.parentElement, d.parentElement?.parentElement]).filter((p): p is HTMLElement => !!p && p !== document.body).map(kind));
+      return [...document.querySelectorAll<HTMLElement>('body *')].filter((e) => kinds.has(kind(e)) && e.getBoundingClientRect().height > 8).map((e) => sel(e)).filter(Boolean);
+    }).catch(() => [] as string[]) : [];
     if (!targets) { await page.waitForLoadState('domcontentloaded').catch(() => undefined); note('page changed'); continue; }
+    // What a person would call the control, the same on every visit: role and name, digits as #.
+    const ckey = (x: (typeof all)[number]) => `${x.role || x.tag.toLowerCase()}|${(x.name || x.label).replace(/\d+/g, '#').slice(0, 60)}`;
+    const all = targets;
+    const g = o.graph;
+    if (g) { g.seen(sig, rel(page.url()), all.map(ckey)); for (const x of all) if (x.avoided) g.avoided(sig, ckey(x)); }
+    targets = all.filter((x) => !x.avoided);
     if (!targets.length) { const x = Math.floor(r() * 800) + 50, y = Math.floor(r() * 600) + 50; did({ op: 'mouse', x, y }); await page.mouse.click(x, y); note('click empty'); continue; }
-    // Mostly press what has been pressed least: a Help button on every screen must not eat the run.
+    // Mostly press what has been pressed least: a Help button on every screen must not eat the run. With a
+    // graph: what was never pressed on this screen, else the first step of the way to a screen that has some.
     const key = (x: (typeof targets)[number]) => `${x.tag}|${x.label}|${x.sel}`;
     const least = Math.min(...targets.map((x) => pressed.get(key(x)) ?? 0));
-    const pool = r() < 0.7 ? targets.filter((x) => (pressed.get(key(x)) ?? 0) === least) : targets;
+    let pool = targets;
+    if (r() < (g ? 0.8 : 0.7)) {
+      pool = targets.filter((x) => (pressed.get(key(x)) ?? 0) === least);
+      if (g) {
+        const untried = new Set(g.untried(sig));
+        const fresh = targets.filter((x) => untried.has(ckey(x)));
+        const way = fresh.length ? null : g.wayToUntried(sig);
+        const next = way?.length ? targets.filter((x) => ckey(x) === way[0]) : [];
+        if (fresh.length) pool = fresh; else if (next.length) pool = next;
+      }
+    }
     const t = pool[Math.floor(r() * pool.length)]!;
     pressed.set(key(t), (pressed.get(key(t)) ?? 0) + 1);
     const el = page.locator(`[data-monkey="${t.i}"]`);
-    const tgt = (x: typeof t) => ({ ...(x.role && x.name ? { role: x.role, name: x.name } : {}), ...(x.sel ? { css: x.sel } : {}) });
+    // Findings name a control by its readable selector; replays find it by one that matches it alone.
+    const tgt = (x: typeof t) => ({ ...(x.role && x.name ? { role: x.role, name: x.name } : {}), ...(x.pos || x.sel ? { css: x.pos || x.sel } : {}), ...(x.sel && x.sel !== x.pos ? { sel: x.sel } : {}) });
     let clicking = false;
     try {
       if ((t.tag === 'INPUT' && !/checkbox|radio|button|submit|file/.test(t.type)) || t.tag === 'TEXTAREA') {
@@ -170,11 +258,24 @@ export async function monkey(page: Page, origin: string, seed: number, steps: nu
         did({ op: 'select', target: tgt(t), value: picked[0] ?? '' });
         const text = await el.evaluate((s, v) => [...(s as HTMLSelectElement).options].find((x) => x.value === v)?.text ?? v, picked[0] ?? '').catch(() => String(k));
         note(`select ${text.trim().slice(0, 20)} in ${t.label || 'a list'}`);
-      } else if (t.draggable && targets.length > 1 && r() < 0.6) {
-        const other = targets.filter((x) => x.i !== t.i)[Math.floor(r() * (targets.length - 1))]!;
-        did({ op: 'drag', target: tgt(t), to: tgt(other) });
-        await el.dragTo(page.locator(`[data-monkey="${other.i}"]`), { timeout: 2000 });
-        note(`drag ${t.label || t.tag} onto ${other.label || other.tag}`);
+      } else if (t.draggable && (targets.length > 1 || zones.length) && r() < 0.6) {
+        // Half the time onto a list (an empty column takes no click target), else onto another control.
+        if (zones.length && (targets.length < 2 || r() < 0.5)) {
+          const z = zones[Math.floor(r() * zones.length)]!;
+          did({ op: 'drag', target: tgt(t), to: { css: z } });
+          if (probe) await probe.drag(el, page.locator(z).first(), t.sel || t.label); else await el.dragTo(page.locator(z).first(), { timeout: 2000 });
+          note(`drag ${t.label || t.tag} into ${z}`);
+        } else {
+          const other = targets.filter((x) => x.i !== t.i)[Math.floor(r() * (targets.length - 1))]!;
+          did({ op: 'drag', target: tgt(t), to: tgt(other) });
+          if (probe && po.count !== false) await probe.drag(el, page.locator(`[data-monkey="${other.i}"]`), t.sel || t.label);
+          else await el.dragTo(page.locator(`[data-monkey="${other.i}"]`), { timeout: 2000 });
+          note(`drag ${t.label || t.tag} onto ${other.label || other.tag}`);
+        }
+      } else if (t.submit && probe) {
+        did({ op: 'dblclick', target: tgt(t) });
+        await probe.dblclick(el, t.sel || t.label);
+        note(`double-click ${t.label} (probe)`);
       } else if (t.type === 'file') {
         note('skip file input');
       } else {
@@ -182,6 +283,19 @@ export async function monkey(page: Page, origin: string, seed: number, steps: nu
         did({ op: 'click', target: tgt(t) });
         await el.click({ timeout: 2000 });
         note(`click ${t.label || t.tag}`);
+        // It opened a dialog: sometimes close it with Escape and check focus came back.
+        if (probe && po.focus !== false && now) {
+          await page.waitForTimeout(150);
+          const after = await snap(page);
+          // A dialog opened: one with a role, or focus moved onto something that was not on screen before.
+          const opened = after && (after.dialogs > now.dialogs || (after.focusAt !== '' && now.els[after.focusAt] === undefined && after.focusAt !== now.focusAt));
+          if (after && opened && r() < 0.5) {
+            const opener = t.sel || t.label;
+            did({ op: 'close', opener });
+            await probe.close(opener);
+            note('Escape (focus probe)');
+          }
+        }
       }
     } catch (e) {
       // Playwright says who took the click: that is a control covered on screen, not a monkey problem.
@@ -196,6 +310,7 @@ export async function monkey(page: Page, origin: string, seed: number, steps: nu
       note(`miss ${t.label || t.tag}${by ? ' (covered)' : ''}`);
     }
     await page.waitForTimeout(150);
+    if (g) g.pressed(sig, ckey(t), await sigNow());
     if (Date.now() - stepStart > 20_000) note(`slow step (${Date.now() - stepStart} ms)`);
   }
   return log;

@@ -1,3 +1,5 @@
+import type { ProbeOptions } from './probes.js';
+import { type StyleSpec } from './style.js';
 import type { Page } from '@playwright/test';
 /** A running copy of the app under test, started by the eye's `start` for one scenario. */
 export interface App {
@@ -24,6 +26,8 @@ export interface Scenario<A extends App = App> {
     after?(app: A): Promise<void>;
     /** Drive it at random. */
     monkey?: boolean;
+    /** Which checks across actions the monkey runs here: overrides the eye's `probes`. */
+    probes?: ProbeOptions;
     /** Hand it to the outside crawlers named in `crawl`. */
     crawl?: boolean;
     /** Console and request errors this scenario causes on purpose. */
@@ -94,6 +98,11 @@ export interface Eye<A extends App = App, S extends Scenario<A> = Scenario<A>> {
     /** Attributes that hold a hover tip with the full text (default data-tip, title, aria-label). */
     tipAttrs?: string[];
     /**
+     * The app's declared style (style.yaml): a path, relative to the eye's file, or the spec itself. Gives the
+     * theme (if none is set) and the tip attribute, and checks type, spacing and radius against its scales.
+     */
+    style?: StyleSpec;
+    /**
      * Also visit same-origin pages linked from the listed ones (the route sweep, at the first width), up to `max`
      * (default 20), keeping the query parameters named in `keep` (e.g. lang). A link that answers 4xx/5xx is a
      * `broken-link`. Off by default.
@@ -102,6 +111,8 @@ export interface Eye<A extends App = App, S extends Scenario<A> = Scenario<A>> {
         max?: number;
         keep?: string[];
     };
+    /** Checks across actions the monkey runs: reload, focus return, drag count, undo, and (opt-in) double submit. */
+    probes?: ProbeOptions;
     /** Window sizes for the route sweep (default 1440×900 and 1024×700). */
     viewports?: {
         width: number;
@@ -114,12 +125,14 @@ export interface Eye<A extends App = App, S extends Scenario<A> = Scenario<A>> {
         words?: string[];
         /**
          * Shrink what it finds to the fewest steps that still show it, and write a replay spec for each
-         * (run/repro/<id>.spec.ts). Each replay starts a fresh app. Default { max: 2, replays: 20, seconds: 90 }; false to skip.
+         * (run/repro/<id>.spec.ts). Each replay starts a fresh app; `parallel` replays run at once. Default
+         * { max: 3, replays: 40, seconds: 120, parallel: 3 }; false to skip.
          */
         shrink?: false | {
             max?: number;
             replays?: number;
             seconds?: number;
+            parallel?: number;
         };
         steps?: number;
         seeds?: number[];
@@ -143,7 +156,10 @@ export interface Eye<A extends App = App, S extends Scenario<A> = Scenario<A>> {
     secrets?: string[];
 }
 /** Identity, for type inference in the eye's config file. */
-export declare function defineEye<A extends App, S extends Scenario<A>>(eye: Eye<A, S>): Eye<A, S>;
+export declare function defineEye<A extends App, S extends Scenario<A>>(input: Omit<Eye<A, S>, 'theme' | 'style'> & {
+    theme?: Theme;
+    style?: StyleSpec | string;
+}): Eye<A, S>;
 export declare const DEFAULT_VIEWPORTS: {
     width: number;
     height: number;

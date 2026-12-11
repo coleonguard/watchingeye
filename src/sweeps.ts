@@ -4,9 +4,11 @@ import { join, relative } from 'node:path';
 import { launch, openUrl } from './apps.js';
 import { DEFAULT_VIEWPORTS, flag, picked, scrub, type App, type Eye, type Scenario } from './config.js';
 import { explorbotBin, qaAgentBin, runExplorbot, runQaAgent } from './crawlers.js';
-import { keyboardWalk, monkey, openAndWait } from './drive.js';
+import { keyboardWalk, monkey, openAndWait, readyAgain } from './drive.js';
+import { Prober } from './probes.js';
+import { Graph } from './coverage.js';
 import { findings, record, runDir, stableId, type Finding } from './findings.js';
-import { ddmin, play, reproduce, specFor, type Step } from './replay.js';
+import { play, reproduce, shrink, specFor, type Step } from './replay.js';
 import { observe } from './observe.js';
 import { selftest } from './selftest.js';
 
@@ -84,13 +86,19 @@ export function monkeys<A extends App, S extends Scenario<A>>(eye: Eye<A, S>) {
           const file = join(runDir(), 'monkey', `${sc.name}-${seed}.txt`);
           writeFileSync(file, '');
           const did: Step[] = [];
-          await monkey(page, app.url, seed, steps, { avoid: eye.monkey?.avoid, words: eye.monkey?.words, base: { scenario: sc.name, test: `monkey#${seed}` }, home: openUrl(app, paths[0]), onStep: (line) => appendFileSync(file, `${line}\n`), steps: did });
+          const base = { scenario: sc.name, test: `monkey#${seed}` };
+          const graph = new Graph();
+          const probe = new Prober(page, (f) => record.finding({ ...base, ...f }), () => readyAgain(page, eye), eye.secrets);
+          probe.idle = () => obs.idle();
+          await monkey(page, app.url, seed, steps, { avoid: eye.monkey?.avoid, words: eye.monkey?.words, base, home: openUrl(app, paths[0]), onStep: (line) => appendFileSync(file, `${line}\n`), steps: did, probe, probes: { ...eye.probes, ...sc.probes }, graph });
+          mkdirSync(join(runDir(), 'coverage'), { recursive: true });
+          writeFileSync(join(runDir(), 'coverage', `${sc.name}-${seed}.json`), JSON.stringify({ scenario: sc.name, ...graph.toJSON() }));
           await obs.done();
           await ctx.close();
           await stop();
           const sh = eye.monkey?.shrink;
           if (sh !== false && !flag('WATCHINGEYE_NO_SHRINK')) {
-            const budget = { max: sh?.max ?? 2, replays: sh?.replays ?? 20, seconds: sh?.seconds ?? 90 };
+            const budget = { max: sh?.max ?? 3, replays: sh?.replays ?? 40, seconds: sh?.seconds ?? 120, parallel: sh?.parallel ?? 3 };
             test.setTimeout(600_000 + budget.max * (budget.seconds + 30) * 1000);
             await shrinkFound(browser, eye, sc, `monkey#${seed}`, did, budget);
           }
@@ -161,13 +169,13 @@ async function discover<A extends App>(page: Page, app: A, listed: string[], eye
 }
 
 /** What a replay found out about one problem: written as run/repro/<id>.json, read by the report. */
-export type ReproRecord = { id: string; kind: string; scenario: string; reproduced: boolean; from: number; steps: number; replays: number; spec?: string; message: string; selector?: string; prefix: Step[] };
+export type ReproRecord = { id: string; kind: string; scenario: string; reproduced: boolean; from: number; steps: number; replays: number; spec?: string; message: string; selector?: string; prefix: Step[]; slow?: boolean };
 
 /**
  * Shrink each problem the monkey found (worst first, up to `max`) to the fewest steps that still show it, by
  * replaying subsets in a fresh app (ddmin), and write a Playwright spec that fails while it is there.
  */
-async function shrinkFound<A extends App, S extends Scenario<A>>(browser: Browser, eye: Eye<A, S>, sc: S, testName: string, steps: Step[], budget: { max: number; replays: number; seconds: number }) {
+async function shrinkFound<A extends App, S extends Scenario<A>>(browser: Browser, eye: Eye<A, S>, sc: S, testName: string, steps: Step[], budget: { max: number; replays: number; seconds: number; parallel: number }) {
   const RANK = { high: 0, medium: 1, low: 2, info: 3 } as const;
   const mine = findings().filter((f) => f.scenario === sc.name && f.test === testName && (f.severity === 'high' || f.severity === 'medium') && f.kind !== 'page-unresponsive');
   const first = new Map<string, Finding>();
@@ -183,26 +191,27 @@ async function shrinkFound<A extends App, S extends Scenario<A>>(browser: Browse
     const prefix = steps.filter((s) => (s.at ?? 0) < (f.at ?? Infinity));
     const deadline = Date.now() + budget.seconds * 1000;
     let replays = 0;
-    const shows = async (xs: Step[]) => {
+    // A slow replay (for findings that need time) waits longer between steps and for each control.
+    const shows = async (xs: Step[], slow?: boolean) => {
       if (Date.now() > deadline) return false;
       replays++;
       const ctx = await browser.newContext({ viewport: vp });
       try {
         const page = await ctx.newPage();
         const r = await reproduce(page, eye, { scenario: sc.name });
-        await play(page, xs, 1500, r.add);
-        await page.waitForTimeout(400);
+        await play(page, xs, slow ? 4000 : 1500, r.add, slow ? 600 : 150, r.probe);
+        await page.waitForTimeout(slow ? 1500 : 400);
         return (await r.found()).some((g) => stableId(g) === id);
       } catch { return false; } finally { await ctx.close(); }
     };
     const rec: ReproRecord = { id, kind: f.kind, scenario: sc.name, reproduced: false, from: prefix.length, steps: prefix.length, replays: 0, message: f.message, ...(f.selector ? { selector: f.selector } : {}), prefix };
-    if (await shows(prefix)) {
-      const small = await ddmin(prefix, shows, budget.replays - 1);
+    const small = await shrink(prefix, shows, { replays: budget.replays, parallel: budget.parallel });
+    if (small.reproduced) {
       const minimal = small.items.map(({ at: _a, ...s }) => s as Step);
       const rel = eye.file ? relative(dir, eye.file).replace(/\\/g, '/') : undefined;
       const spec = join(dir, `${id}.spec.ts`);
-      writeFileSync(spec, specFor({ id, kind: f.kind, message: f.message, scenario: sc.name, steps: minimal, eyeImport: rel ? (rel.startsWith('.') ? rel : `./${rel}`) : undefined, replays, from: prefix.length }));
-      Object.assign(rec, { reproduced: true, steps: minimal.length, spec });
+      writeFileSync(spec, specFor({ id, kind: f.kind, message: f.message, scenario: sc.name, steps: minimal, eyeImport: rel ? (rel.startsWith('.') ? rel : `./${rel}`) : undefined, replays, from: prefix.length, slow: small.slow }));
+      Object.assign(rec, { reproduced: true, steps: minimal.length, spec, slow: small.slow });
     }
     rec.replays = replays;
     writeFileSync(join(dir, `${id}.json`), JSON.stringify(rec, null, 2));

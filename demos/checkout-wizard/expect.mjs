@@ -1,6 +1,7 @@
 // After a sweep: every planted bug (PLANTED.md) must be found, nothing else above low, and the monkey must
 // place no orders. Expected misses are reported but never fail the script.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { benchRecord } from '../bench-record.mjs';
 
 const run = new URL('./.watchingeye/run/', import.meta.url);
 // One problem can show in several scenarios: check each scenario it showed in, against all its messages.
@@ -17,9 +18,13 @@ const planted = [
   { id: 'P6', what: '"Address saved" shown after a failed save', match: (f) => f.kind === 'pass-not-backed' && f.scenario === 'save-fails' && has(f, 'selector', /save-state/) },
 ];
 
+// Found by the probes (checks across actions); before them these were expected misses M1 and M2.
+planted.push(
+  { id: 'P7', what: 'focus lost to <body> after closing the dialog', match: (f) => f.kind === 'focus-lost' && f.scenario === 'full' },
+  { id: 'P8', what: 'double click on Place order places two orders', match: (f) => f.kind === 'double-submit' && has(f, 'message', /api\/order/) },
+);
+
 const misses = [
-  { id: 'M1', what: 'focus lost to <body> after closing the dialog', match: (f) => /focus/.test(f.kind) && f.scenario === 'full' },
-  { id: 'M2', what: 'double click on Place order places two orders', match: (f) => /order|double|submit/i.test(f.message) && f.kind !== 'covered' },
   { id: 'M3', what: 'aria-modal dialog that blocks nothing', match: (f) => f.scenario === 'aria-modal' && ((f.kind === 'covered' && /input#q/.test(f.selector ?? '')) || /modal/.test(f.kind)) },
 ];
 
@@ -42,13 +47,18 @@ console.log(`Unexpected above low: ${unexpected.length}`);
 for (const f of unexpected) console.log(`  ${f.severity} ${f.kind} [${f.scenario} / ${f.test}] ${f.message} ${f.selector ?? ''}`);
 if (unexpected.length) ok = false;
 
-// The monkey is told to avoid "Place order". The only orders allowed are the flow's double click (M2): 2.
-const log = new URL('orders.log', run);
-const orders = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [];
-const flowRan = findings.some((f) => String(f.scenario).startsWith('flow:')) || existsSync(new URL('states.jsonl', run)) && readFileSync(new URL('states.jsonl', run), 'utf8').includes('flow:checkout');
-const allowed = flowRan ? 2 : 0;
-console.log(`Orders placed during the sweep: ${orders.length} (allowed ${allowed}: the flow's double click)`);
-if (orders.length > allowed) { console.log('  the monkey placed orders it was told to avoid'); ok = false; }
+// "Place order" is only ever double-clicked, by the probe (and the flow): the monkey never presses it alone.
+const monkeyDir = new URL('monkey/', run);
+const single = existsSync(monkeyDir) ? readdirSync(monkeyDir).flatMap((f) => readFileSync(new URL(f, monkeyDir), 'utf8').split('\n')).filter((l) => /^click Place order/.test(l)) : [];
+console.log(`Single clicks on Place order by the monkey: ${single.length} (allowed 0)`);
+if (single.length) ok = false;
+
+const RULE = { P1: 'covered', P2: 'covered', P3: 'axe:label', P4: 'page-error', P5: 'text-overlap', P6: 'pass-not-backed', P7: 'focus-lost', P8: 'double-submit' };
+benchRecord(import.meta.url, {
+  planted: planted.map((p) => ({ id: p.id, rule: RULE[p.id], found: findings.some(p.match) })),
+  misses: misses.map((m) => ({ id: m.id, found: findings.some(m.match) })),
+  findings: findings.filter((f) => f.severity === 'high' || f.severity === 'medium').map((f) => ({ ...f, known: planted.some((p) => p.match(f)) || misses.some((m) => m.match(f)) })),
+});
 
 const bySev = findings.reduce((m, f) => ((m[f.severity] = (m[f.severity] ?? 0) + 1), m), {});
 console.log(`Findings by severity: ${JSON.stringify(bySev)}`);

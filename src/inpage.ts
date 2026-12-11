@@ -13,10 +13,12 @@ export type Seen = {
   offscreen: { selector: string; box: Box }[];
   hscroll: number;
   textOverlap: { a: string; b: string; text: string; box: Box }[];
-  colors: { value: string; prop: string; selector: string; count: number; box: Box }[];
+  colors: { value: string; prop: string; selector: string; count: number; box: Box; boxes?: Box[] }[];
   pass: { selector: string; text: string; box: Box; scope?: string; context: string }[];
   /** Text that claims something in words: success ("All systems operational"), a count ("7 of 8 healthy"), freshness ("updated just now"). */
   claims: { selector: string; text: string; box: Box; scope?: string; context: string }[];
+  /** Type, spacing and radius values in use, when a style spec is checked or inferred. */
+  style?: Record<'size' | 'weight' | 'family' | 'space' | 'radius', Record<string, { count: number; selector: string }>>;
   brokenImages: { selector: string; src: string; box: Box }[];
   /** A dialog that says aria-modal while the page around it still takes clicks. */
   modalLeaks: { selector: string; label: string; box: Box }[];
@@ -39,12 +41,20 @@ export type InPageOptions = {
   layers?: string;
   /** Success words (a regex source, case-insensitive), or null when the app has no evidence to check claims against. */
   claimWords?: string | null;
+  /** Measure type, spacing and radius values (for a style spec). */
+  styleScan?: boolean;
 };
 
 export function installEye(o: InPageOptions) {
   const w = window as unknown as Record<string, unknown>;
   if (w.__eyeInstalled) return;
   w.__eyeInstalled = true;
+  // Writes to storage count as "the app saved something": the reload probe follows them.
+  w.__eyeWrites = 0;
+  for (const name of ['setItem', 'removeItem'] as const) {
+    const orig = Storage.prototype[name];
+    Storage.prototype[name] = function (this: Storage, ...args: [string, string]) { (w.__eyeWrites as number)++; return (orig as (...a: unknown[]) => unknown).apply(this, args); } as never;
+  }
 
   const IGNORE = ['canvas', '[data-eye-ignore]', o.ignore].filter(Boolean).join(', ');
   const CLAIM = o.claimWords ? new RegExp(`${o.claimWords}|\\b\\d+\\s*(of|/)\\s*\\d+\\s+\\w+|\\b\\d+\\s+(\\w+\\s+)?(failing|passing|healthy|down|failed|passed)\\b|\\bago\\b|\\bjust now\\b`, 'i') : null;
@@ -236,7 +246,8 @@ export function installEye(o: InPageOptions) {
     const note = (value: string, prop: string, el: Element) => {
       const c = rgb(value); if (!c || c.a < 0.05) return;
       const k = `${value}|${prop}`; const had = colors.get(k);
-      if (had) had.count++; else colors.set(k, { value, prop, selector: selectorOf(el), count: 1, box: box(el.getBoundingClientRect()) });
+      const b = box(el.getBoundingClientRect());
+      if (had) { had.count++; if (had.boxes!.length < 40) had.boxes!.push(b); } else colors.set(k, { value, prop, selector: selectorOf(el), count: 1, box: b, boxes: [b] });
     };
     for (const el of all.slice(0, 3000)) {
       const st = getComputedStyle(el);
@@ -246,6 +257,26 @@ export function installEye(o: InPageOptions) {
       if (el instanceof SVGElement && !(el instanceof SVGSVGElement)) { if (st.fill !== 'none') note(st.fill, 'fill', el); if (st.stroke !== 'none') note(st.stroke, 'stroke', el); }
     }
     seen.colors = [...colors.values()];
+
+    // Type, spacing and radius in use, for a style spec: each distinct value, how often, and where first.
+    if (o.styleScan) {
+      const sc = { size: {}, weight: {}, family: {}, space: {}, radius: {} } as NonNullable<Seen['style']>;
+      const put = (k: keyof typeof sc, v: string, el: Element) => { const u = sc[k][v]; if (u) u.count++; else sc[k][v] = { count: 1, selector: selectorOf(el) }; };
+      for (const el of all.slice(0, 3000)) {
+        if (o.ignore && el.closest(o.ignore)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) continue;
+        const st = getComputedStyle(el);
+        if (st.visibility === 'hidden') continue;
+        if (ownText(el)) { put('size', st.fontSize, el); put('weight', st.fontWeight, el); put('family', st.fontFamily, el); }
+        for (const v of [st.paddingTop, st.paddingRight, st.paddingBottom, st.paddingLeft, st.marginTop, st.marginRight, st.marginBottom, st.marginLeft]) if (v && parseFloat(v) !== 0 && v.endsWith('px')) put('space', v, el);
+        if (/flex|grid/.test(st.display)) for (const v of [st.rowGap, st.columnGap]) if (v && v !== 'normal' && parseFloat(v) !== 0) put('space', v, el);
+        // A corner only shows where there is a background or a border to round.
+        const drawn = (rgb(st.backgroundColor)?.a ?? 0) > 0.05 || parseFloat(st.borderTopWidth) > 0;
+        if (drawn) for (const v of [st.borderTopLeftRadius, st.borderTopRightRadius, st.borderBottomRightRadius, st.borderBottomLeftRadius]) if (v.endsWith('px') && parseFloat(v) !== 0) put('radius', v, el);
+      }
+      seen.style = sc;
+    }
 
     // Words drawn on top of other words, compared line by line (a wrapped paragraph's box covers its bold words,
     // its lines do not), including a parent's own text against a child's.

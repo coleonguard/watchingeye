@@ -22,7 +22,7 @@ export function readJsonl(file) {
 export const findings = () => readJsonl(join(runDir(), 'findings.jsonl'));
 const RANK = { high: 0, medium: 1, low: 2, info: 3 };
 /** A selector with attribute values dropped: span[data-tip="Billing: pass"] and span[data-tip="Search: pass"] are one kind of element. */
-export const shape = (sel) => sel.replace(/\[([\w:-]+)(?:[~|^$*]?=(?:"[^"]*"|'[^']*'|[^\]]*))?\]/g, '[$1]');
+export const shape = (sel) => sel.replace(/\[([\w:-]+)(?:[~|^$*]?=(?:"[^"]*"|'[^']*'|[^\]]*))?\]/g, '[$1]').replace(/:nth-(of-type|child)\(\d+\)/g, '');
 /** A message with what changes between runs taken out: quoted text, and any word with a digit in it (ids, hashes, line numbers). */
 export const normalise = (m) => m.replace(/"[^"]*"|'[^']*'|“[^”]*”/g, '""').replace(/[\w.-]*\d[\w.-]*/g, '#').replace(/\s+/g, ' ').trim();
 /** A page's path with ids and numbers as :n, so /b/12 and /b/14 are one place. */
@@ -39,7 +39,7 @@ export function placeOf(url) {
  * message without ids and numbers; for whole-page kinds like sideways scroll, plus the page). Scenario, width and run do not change it.
  */
 /** Kinds about a whole page with no element to name: the page is what tells one apart from another. */
-const PAGE_KINDS = new Set(['sideways-scroll', 'visual-change', 'page-unresponsive']);
+const PAGE_KINDS = new Set(['sideways-scroll', 'visual-change', 'page-unresponsive', 'reload-differs']);
 export function stableId(f) {
     const what = f.selector ? shape(f.selector) : `${normalise(f.message)}${PAGE_KINDS.has(f.kind) && f.url ? `|${placeOf(f.url)}` : ''}`;
     return createHash('sha1').update(`${f.kind}|${what}`).digest('hex').slice(0, 10);

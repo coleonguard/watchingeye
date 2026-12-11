@@ -13,3 +13,7 @@ export { selftest, plantedColour } from './selftest.js';
 export { watchFixture } from './fixture.js';
 export { sweepConfig } from './playwright.js';
 export { report, summarise } from './reporter.js';
+export { Prober, snap, textDiff } from './probes.js';
+export { Graph, summarise as coverageSummary } from './coverage.js';
+export { Agent, mcpHandler, playwright as playwrightRunner } from './agent.js';
+export { checkStyle, inferStyle, loadStyle, parseYaml, styleYaml, themeOf } from './style.js';

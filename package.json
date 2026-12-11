@@ -37,7 +37,8 @@
     "test": "vitest run",
     "selftest": "pnpm build && playwright test -c example/playwright.config.ts --project selftest",
     "example": "pnpm build && playwright test -c example/playwright.config.ts && node example/expect.mjs",
-    "demos": "pnpm build && node bin/demos.mjs"
+    "demos": "pnpm build && node bin/demos.mjs",
+    "bench": "pnpm build && node bin/bench.mjs"
   },
   "peerDependencies": {
     "@playwright/test": ">=1.50"
@@ -54,5 +55,8 @@
     "typescript": "~5.9.3",
     "vitest": "^3.2.7"
   },
-  "packageManager": "pnpm@10.23.0"
+  "packageManager": "pnpm@10.23.0",
+  "bin": {
+    "watchingeye": "dist/cli.js"
+  }
 }

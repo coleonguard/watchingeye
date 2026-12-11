@@ -13,3 +13,7 @@ export { selftest, plantedColour } from './selftest.js';
 export { watchFixture } from './fixture.js';
 export { sweepConfig, type SweepConfigOptions } from './playwright.js';
 export { report, summarise } from './reporter.js';
+export { Prober, snap, textDiff, type ProbeOptions, type Snap } from './probes.js';
+export { Graph, summarise as coverageSummary, type CoverageSummary, type GraphJSON } from './coverage.js';
+export { Agent, mcpHandler, playwright as playwrightRunner, type Runner } from './agent.js';
+export { checkStyle, inferStyle, loadStyle, parseYaml, styleYaml, themeOf, type StyleScan, type StyleSpec } from './style.js';

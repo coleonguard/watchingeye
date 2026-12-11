@@ -1,6 +1,7 @@
 // After a sweep: every planted bug must be found (kind + scenario + a selector/message fragment), and nothing
 // unplanned may be reported above low. Expected misses are reported, never fail the script.
 import { readFileSync } from 'node:fs';
+import { benchRecord } from '../bench-record.mjs';
 
 // One problem can show in several scenarios: check each scenario it showed in, against all its messages.
 const perScenario = (fs) => fs.flatMap((f) => (f.scenarios ?? [f.scenario]).map((s) => ({ ...f, scenario: s, message: (f.messages ?? [f.message]).join(' | ') })));
@@ -47,5 +48,10 @@ for (const f of unplanned) console.log(`UNEXPECTED ${line(f)}`);
 const lows = found.filter((f) => !above(f) && !planted.some((p) => hit(p, f)));
 if (lows.length) console.log(`(${lows.length} unplanned low/info findings, allowed)`);
 bad += unplanned.length;
+benchRecord(import.meta.url, {
+  planted: planted.map((p) => ({ id: p.id.split(' ')[0], rule: p.kind, found: found.some((f) => hit(p, f)) })),
+  misses: misses.map((m) => ({ id: m.id.split(' ')[0], found: found.some((f) => hit(m, f)) })),
+  findings: found.filter(above).map((f) => ({ ...f, known: planted.some((p) => hit(p, f)) || misses.some((m) => hit(m, f)) })),
+});
 console.log(bad ? `ops-dashboard: FAIL (${bad} problem${bad > 1 ? 's' : ''})` : `ops-dashboard: PASS — ${planted.length} planted found, ${found.length} findings, nothing unexpected above low`);
 process.exit(bad ? 1 : 0);

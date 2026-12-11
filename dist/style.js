@@ -1,0 +1,270 @@
+import { readFileSync } from 'node:fs';
+import { GREY_CHROMA, GREY_S, hsl, hueName, parseColor } from './color.js';
+// ---- YAML: the subset a style spec needs (block maps and lists, inline lists and maps, quotes, comments). ----
+function stripComment(line) {
+    let q = null;
+    for (let i = 0; i < line.length; i++) {
+        const c = line[i];
+        if (q) {
+            if (c === q)
+                q = null;
+            continue;
+        }
+        if (c === '"' || c === "'")
+            q = c;
+        else if (c === '#' && (i === 0 || /\s/.test(line[i - 1])))
+            return line.slice(0, i);
+    }
+    return line;
+}
+function splitTop(s) {
+    const out = [];
+    let depth = 0, q = null, cur = '';
+    for (const c of s) {
+        if (q) {
+            cur += c;
+            if (c === q)
+                q = null;
+            continue;
+        }
+        if (c === '"' || c === "'")
+            q = c;
+        else if (c === '[' || c === '{')
+            depth++;
+        else if (c === ']' || c === '}')
+            depth--;
+        else if (c === ',' && depth === 0) {
+            out.push(cur.trim());
+            cur = '';
+            continue;
+        }
+        cur += c;
+    }
+    if (cur.trim())
+        out.push(cur.trim());
+    return out;
+}
+/** The colon that ends a key: outside quotes and brackets, followed by a space or the end. */
+function keyColon(s) {
+    let q = null, depth = 0;
+    for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (q) {
+            if (c === q)
+                q = null;
+            continue;
+        }
+        if (c === '"' || c === "'")
+            q = c;
+        else if (c === '[' || c === '{')
+            depth++;
+        else if (c === ']' || c === '}')
+            depth--;
+        else if (c === ':' && depth === 0 && (i === s.length - 1 || s[i + 1] === ' '))
+            return i;
+    }
+    return -1;
+}
+function scalar(raw) {
+    const s = raw.trim();
+    if (s.startsWith('[') && s.endsWith(']'))
+        return splitTop(s.slice(1, -1)).map(scalar);
+    if (s.startsWith('{') && s.endsWith('}'))
+        return Object.fromEntries(splitTop(s.slice(1, -1)).map((kv) => { const i = keyColon(kv); return [String(scalar(kv.slice(0, i))), scalar(kv.slice(i + 1))]; }));
+    if (/^".*"$/.test(s))
+        return JSON.parse(s);
+    if (/^'.*'$/.test(s))
+        return s.slice(1, -1).replace(/''/g, "'");
+    if (/^-?\d+(\.\d+)?$/.test(s))
+        return Number(s);
+    if (s === 'true' || s === 'false')
+        return s === 'true';
+    if (s === 'null' || s === '~' || s === '')
+        return null;
+    return s;
+}
+/** Parse the YAML subset a style spec is written in. */
+export function parseYaml(text) {
+    const lines = text.split('\n').map((l) => stripComment(l).replace(/\s+$/, '')).filter((l) => l.trim()).map((l) => ({ indent: l.length - l.trimStart().length, text: l.trim() }));
+    let i = 0;
+    const block = (indent) => {
+        if (i >= lines.length)
+            return null;
+        if (lines[i].text.startsWith('- ') || lines[i].text === '-') {
+            const list = [];
+            while (i < lines.length && lines[i].indent === indent && (lines[i].text.startsWith('- ') || lines[i].text === '-')) {
+                const rest = lines[i].text.slice(1).trim();
+                i++;
+                if (!rest)
+                    list.push(block(lines[i]?.indent ?? indent + 2));
+                else if (keyColon(rest) > 0 && !/^["'[{]/.test(rest)) {
+                    // A map inside a list: its first key is on the dash line.
+                    lines.splice(i, 0, { indent: indent + 2, text: rest });
+                    list.push(block(indent + 2));
+                }
+                else
+                    list.push(scalar(rest));
+            }
+            return list;
+        }
+        const map = {};
+        while (i < lines.length && lines[i].indent === indent) {
+            const t = lines[i].text;
+            const c = keyColon(t);
+            if (c < 0)
+                throw new Error(`style.yaml: cannot read "${t}"`);
+            const key = String(scalar(t.slice(0, c)));
+            const rest = t.slice(c + 1).trim();
+            i++;
+            map[key] = rest ? scalar(rest) : i < lines.length && lines[i].indent > indent ? block(lines[i].indent) : null;
+        }
+        return map;
+    };
+    return block(lines[0]?.indent ?? 0);
+}
+const quote = (v) => {
+    if (typeof v === 'number' || typeof v === 'boolean')
+        return String(v);
+    const s = String(v);
+    return /^[A-Za-z][\w .-]*$/.test(s) && !/^(true|false|null)$/.test(s) && !/\s$/.test(s) ? s : JSON.stringify(s);
+};
+/** Write a style spec as YAML (readable by parseYaml). */
+export function styleYaml(spec, notes = []) {
+    const out = [...notes.map((n) => `# ${n}`)];
+    const put = (v, pad, key) => {
+        if (Array.isArray(v)) {
+            if (v.every((x) => typeof x !== 'object') && v.join(', ').length < 70)
+                out.push(`${pad}${key}: [${v.map(quote).join(', ')}]`);
+            else {
+                out.push(`${pad}${key}:`);
+                for (const x of v)
+                    out.push(`${pad}  - ${quote(x)}`);
+            }
+        }
+        else if (v && typeof v === 'object') {
+            out.push(`${pad}${key}:`);
+            for (const [k, x] of Object.entries(v))
+                if (x !== undefined)
+                    put(x, `${pad}  `, quote(k));
+        }
+        else
+            out.push(`${pad}${key}: ${quote(v)}`);
+    };
+    for (const [k, v] of Object.entries(spec))
+        if (v !== undefined)
+            put(v, '', k);
+    return `${out.join('\n')}\n`;
+}
+/** Read a style spec file. */
+export function loadStyle(path) {
+    const spec = parseYaml(readFileSync(path, 'utf8'));
+    if (!spec?.colors?.ground)
+        throw new Error(`${path}: a style spec needs colors.ground`);
+    return spec;
+}
+/** The theme the colour rules use, from a style spec. */
+export function themeOf(spec) {
+    const c = spec.colors;
+    return { ground: c.ground, accents: c.accents ?? {}, ...(c.forbidden?.length ? { forbidden: c.forbidden } : {}) };
+}
+// ---- Conformance ----
+const px = (v) => Math.abs(parseFloat(v));
+const onScale = (v, scale) => v === 0 || scale.some((s) => Math.abs(s - v) < 0.25);
+const firstFamily = (f) => f.split(',')[0].trim().replace(/^["']|["']$/g, '');
+/** Report what a screen uses that the spec does not declare: one finding per value. */
+export function checkStyle(scan, spec, add) {
+    const n = (k) => `${k} element${k === 1 ? '' : 's'}`;
+    const list = (xs) => xs.join(', ');
+    const t = spec.type ?? {};
+    if (t.sizes?.length)
+        for (const [v, u] of Object.entries(scan.size))
+            if (!onScale(px(v), t.sizes))
+                add({ source: 'style', kind: 'off-scale-type', severity: 'low', selector: u.selector, message: `font-size ${v} is not on the type scale (${list(t.sizes)}); ${n(u.count)}` });
+    if (t.weights?.length)
+        for (const [v, u] of Object.entries(scan.weight))
+            if (!t.weights.includes(Number(v)))
+                add({ source: 'style', kind: 'off-scale-weight', severity: 'low', selector: u.selector, message: `font-weight ${v} is not one of the weights (${list(t.weights)}); ${n(u.count)}` });
+    if (t.families?.length) {
+        const ok = new Set(t.families.map((f) => f.toLowerCase()));
+        for (const [v, u] of Object.entries(scan.family))
+            if (!ok.has(firstFamily(v).toLowerCase()))
+                add({ source: 'style', kind: 'off-family', severity: 'medium', selector: u.selector, message: `font family ${firstFamily(v)} is not one of the families (${list(t.families)}); ${n(u.count)}` });
+    }
+    if (spec.space?.length)
+        for (const [v, u] of Object.entries(scan.space))
+            if (!onScale(px(v), spec.space))
+                add({ source: 'style', kind: 'off-scale-space', severity: 'low', selector: u.selector, message: `spacing ${v} is not on the spacing scale (${list(spec.space)}); ${n(u.count)}` });
+    if (spec.radii?.length)
+        for (const [v, u] of Object.entries(scan.radius))
+            if (!onScale(px(v), spec.radii))
+                add({ source: 'style', kind: 'off-scale-radius', severity: 'low', selector: u.selector, message: `corner radius ${v} is not on the radius scale (${list(spec.radii)}); ${n(u.count)}` });
+}
+// ---- Inference ----
+const hex = (css) => { const c = parseColor(css); return c ? `#${[c.r, c.g, c.b].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase()}` : null; };
+/**
+ * A draft spec from what an app actually uses: values used often enough (2% of uses, and more than once) make
+ * the scales; the rest are outliers, listed for a person to decide on.
+ */
+export function inferStyle(scans, seen) {
+    const merged = {};
+    for (const k of ['size', 'weight', 'family', 'space', 'radius']) {
+        merged[k] = {};
+        for (const s of scans)
+            for (const [v, u] of Object.entries(s[k] ?? {})) {
+                const m = merged[k][v];
+                if (m)
+                    m.count += u.count;
+                else
+                    merged[k][v] = { ...u };
+            }
+    }
+    const outliers = [];
+    const names = { size: 'font-size', weight: 'font-weight', family: 'font family', space: 'spacing', radius: 'corner radius' };
+    const keep = (k) => {
+        const total = Object.values(merged[k]).reduce((a, u) => a + u.count, 0);
+        const kept = [];
+        for (const [v, u] of Object.entries(merged[k]).sort((a, b) => b[1].count - a[1].count)) {
+            if (u.count >= 2 && u.count >= total * 0.02)
+                kept.push(v);
+            else
+                outliers.push(`${names[k]} ${v} (${u.count}× at ${u.selector})`);
+        }
+        return kept;
+    };
+    const nums = (vs, zero = false) => [...new Set([...(zero ? [0] : []), ...vs.map((v) => Math.round(px(v) * 100) / 100)])].sort((a, b) => a - b);
+    const sizes = nums(keep('size'));
+    const weights = nums(keep('weight'));
+    const families = keep('family').map(firstFamily);
+    const space = nums(keep('space'), true);
+    const radii = nums(keep('radius'), true);
+    // Colours: greys split into text (color) and surfaces (backgrounds); saturated ones are accents, by hue.
+    const total = seen.colors.reduce((a, c) => a + c.count, 0);
+    const text = [], surfaces = [], accents = {};
+    const ground = hex(seen.ground) ?? seen.ground;
+    for (const c of [...seen.colors].sort((a, b) => b.count - a.count)) {
+        const h = hex(c.value);
+        const rgb = parseColor(c.value);
+        if (!h || !rgb || c.count < total * 0.02)
+            continue;
+        const { h: hue, s } = hsl(rgb);
+        const chroma = (Math.max(rgb.r, rgb.g, rgb.b) - Math.min(rgb.r, rgb.g, rgb.b)) / 255;
+        if (s >= GREY_S && chroma >= GREY_CHROMA) {
+            const name = hueName(hue);
+            if (!accents[name])
+                accents[name] = h;
+        }
+        else if (c.prop === 'color') {
+            if (!text.includes(h))
+                text.push(h);
+        }
+        else if (h !== ground && !surfaces.includes(h))
+            surfaces.push(h);
+    }
+    const spec = {
+        colors: { ground, ...(surfaces.length ? { surfaces } : {}), ...(text.length ? { text } : {}), accents },
+        type: { families, sizes, weights },
+        space,
+        radii,
+    };
+    return { spec, outliers };
+}

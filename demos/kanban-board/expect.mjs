@@ -1,12 +1,17 @@
 // After a sweep: every planted bug must be reported (recall), and nothing unplanted above `low` (precision).
 // Expected misses and known library misses are reported but never fail the script. See PLANTED.md.
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { benchRecord } from '../bench-record.mjs';
 
 // One problem can show in several scenarios: check each scenario it showed in, against all its messages.
 const perScenario = (fs) => fs.flatMap((f) => (f.scenarios ?? [f.scenario]).map((s) => ({ ...f, scenario: s, message: (f.messages ?? [f.message]).join(' | ') })));
 const found = perScenario(JSON.parse(readFileSync(new URL('./.watchingeye/run/findings.json', import.meta.url), 'utf8')));
 const text = (f) => `${f.scenario} ${f.test ?? ''} ${f.selector ?? ''} ${f.message}`;
 const has = (f, kind, ...frags) => (kind instanceof RegExp ? kind.test(f.kind) : f.kind === kind) && frags.every((s) => text(f).includes(s));
+
+// What the monkey typed as a column name: the rename bug is only found if a reload loses one of these.
+const monkeyDir = new URL('./.watchingeye/run/monkey/', import.meta.url);
+const renamed = existsSync(monkeyDir) ? readdirSync(monkeyDir).flatMap((f) => [...readFileSync(new URL(f, monkeyDir), 'utf8').matchAll(/^type "(.*)" into Column name$/gm)].map((m) => JSON.parse(`"${m[1]}"`).replace(/\s+/g, ' ').replace(/\d+/g, '#').trim())).filter(Boolean) : [];
 
 /** Bugs watchingeye should catch: each needs at least one finding. */
 const planted = [
@@ -16,13 +21,18 @@ const planted = [
   { id: 4, about: '"Saved" tick after a failed save', match: (f) => has(f, 'pass-not-backed', 'save-fails', 'on b1') },
   { id: 5, about: 'icon-only + button with no name', match: (f) => has(f, 'axe:button-name', '.add') },
   { id: 6, about: 'editor drawer left open after navigation', match: (f) => has(f, /^(covered|text-overlap)$/, 'switch boards', 'editor') },
+  // Found by the probes (checks across actions); before them these were expected misses M1 and M2.
+  { id: 7, about: 'card dropped into an empty column is lost', match: (f) => has(f, 'item-lost', 'monkey') },
+  // Reached only when the monkey renames a column, through the menu planted bug #1 hides: a known miss otherwise.
+  { id: 8, about: 'renamed column reverts after reload', match: (f) => has(f, 'reload-differs', 'monkey') && renamed.some((w) => f.message.includes(`"${w.slice(0, 40)}"`)), libraryMiss: !renamed.length },
 ];
 /** Bugs watchingeye is expected to miss; a match would mean it got better. */
 const misses = [
-  { id: 'M1', about: 'card dropped into an empty column is lost', match: () => false },
-  { id: 'M2', about: 'renamed column reverts after reload', match: () => false },
   { id: 'M3', about: 'resize listener leaked per navigation', match: () => false },
   { id: 'M4', about: 'burndown canvas covers cards', match: (f) => has(f, 'covered', 'canvas') },
+  // Not planted: switching boards quickly can draw a late board over the newer URL (route() has no guard), and a
+  // reload then shows the right one. Seen once; its replay did not reproduce it. See README "Second round".
+  { id: 'R1', about: 'late board drawn over a newer route (unplanted race, unconfirmed)', match: (f) => has(f, 'reload-differs', 'monkey') && !planted[7].match(f) },
 ];
 
 let failed = false;
@@ -41,5 +51,11 @@ const all = [...planted, ...misses];
 const extra = found.filter((f) => (f.severity === 'high' || f.severity === 'medium') && !all.some((p) => p.match(f)));
 for (const f of extra) console.log(`  UNEXPECTED ${f.severity} ${f.kind} [${f.scenario} / ${f.test}] ${f.selector ?? ''} ${f.message.slice(0, 120)}`);
 if (extra.length) failed = true;
+const RULE = { 1: 'covered', 2: 'text-overlap', 3: 'page-error', 4: 'pass-not-backed', 5: 'axe:button-name', 6: 'covered', 7: 'item-lost', 8: 'reload-differs' };
+benchRecord(import.meta.url, {
+  planted: planted.map((p) => ({ id: p.id, rule: RULE[p.id], found: found.some(p.match) })),
+  misses: misses.map((m) => ({ id: m.id, found: found.some(m.match) })),
+  findings: found.filter((f) => f.severity === 'high' || f.severity === 'medium').map((f) => ({ ...f, known: all.some((p) => p.match(f)) })),
+});
 console.log(failed ? 'kanban-board: FAIL' : 'kanban-board: OK (every planted bug found, nothing unexpected above low)');
 process.exit(failed ? 1 : 0);

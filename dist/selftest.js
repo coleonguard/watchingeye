@@ -3,6 +3,7 @@ import { hsl, palette, parseColor } from './color.js';
 import { keyboardWalk, monkey } from './drive.js';
 import { findings } from './findings.js';
 import { observe } from './observe.js';
+import { Prober, snap } from './probes.js';
 const CANDIDATES = ['#8B5CF6', '#F97316', '#EC4899', '#EAB308', '#06B6D4', '#3B82F6', '#22C55E', '#EF4444'];
 /** Colours for a planted page that the theme itself allows: its ground, and greys that read on it. */
 function greys(ground) {
@@ -235,6 +236,20 @@ export function selftest(eye) {
         await fine.done();
         expect(mine('claims-ok').filter((f) => f.severity !== 'info')).toEqual([]);
     });
+    test('pixels inside an element already reported for its colour are not scanned again (anti-aliased text fringes invent hues)', async ({ page: p }) => {
+        const pal = palette(eye.theme);
+        const other = CANDIDATES.map((hex) => ({ hex, bad: pal.offPalette(parseColor(hex)) })).find((x) => x.bad && x.bad.hue !== planted.hue);
+        test.skip(!other, 'this theme allows every other candidate hue');
+        const html = page(`<div id="fringed" style="position:absolute;top:40px;left:20px;width:300px;height:80px;color:${planted.hex};background-image:linear-gradient(${other.hex}, ${other.hex})">Leftover colour</div>`);
+        await p.route('**/fringe', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+        const obs = await observe(p, looks, { scenario: 'selftest', test: 'fringe', axe: false });
+        await p.goto('http://127.0.0.1:9/fringe');
+        await p.waitForTimeout(300);
+        await obs.done();
+        const got = mine('fringe');
+        expect(got.filter((f) => f.selector === '#fringed' || f.selector?.endsWith('#fringed')).length).toBeGreaterThanOrEqual(1);
+        expect(got.filter((f) => f.selector === `pixels:${other.bad.hue}`)).toEqual([]);
+    });
     test('a menu that opens under a sticky header is covered; a modal that blocks nothing is a leak; ignored canvases are not scanned', async ({ page: p }) => {
         const html = page(`
       <header style="position:sticky;top:0;height:60px;z-index:20;background:${c.surface}">Header</header>
@@ -366,5 +381,73 @@ export function selftest(eye) {
         await p.goto('http://127.0.0.1:9/keys');
         await keyboardWalk(p, { scenario: 'selftest', test: 'keys' }, 4);
         expect(mine('keys').map((f) => `${f.kind} ${f.selector}`)).toEqual(['focus-unmarked button["Bare"]']);
+    });
+    test('probes across actions: a reload that loses a rename, a drag that loses a card, a double order, focus dropped by a dialog, an undo that does not undo; each clean twin is quiet', async ({ page: p }) => {
+        const html = page(`
+      <h1 id="title"></h1><button id="rename">Rename</button><aside id="drawer" hidden><h2>Edit card</h2></aside><span id="err"></span><span id="status"></span>
+      <ul id="a" class="list"><li draggable="true" class="card">One</li><li draggable="true" class="card">Two</li></ul>
+      <ul id="b" class="list"></ul>
+      <button id="order">Place order</button>
+      <button id="open">Remove</button><div role="dialog" id="dlg" hidden><button id="keep">Keep it</button></div>
+      <ul id="todo"><li>Milk</li><li>Eggs</li></ul><button id="del">Delete Milk</button><button id="undo" hidden>Undo</button>
+      <script>
+        const clean = location.search.includes('clean');
+        const $ = (s) => document.querySelector(s);
+        $('#title').textContent = localStorage.getItem('title') || 'Board';
+        // The same action opens a drawer, fills an error line and shows progress: page state, not data.
+        $('#rename').onclick = () => { $('#title').textContent = 'Roadmap'; $('#drawer').hidden = false; $('#err').textContent = 'Required'; $('#status').textContent = 'Saving…'; localStorage.setItem(clean ? 'title' : 'titles', 'Roadmap'); };
+        let dragged = null;
+        for (const li of document.querySelectorAll('.card')) li.addEventListener('dragstart', () => { dragged = li; });
+        for (const ul of document.querySelectorAll('.list')) {
+          ul.addEventListener('dragover', (e) => e.preventDefault());
+          ul.addEventListener('drop', (e) => { e.preventDefault(); if (!clean && ul.children.length === 0) dragged.remove(); else ul.append(dragged); });
+        }
+        $('#order').onclick = () => { if (clean) $('#order').disabled = true; fetch('/order', { method: 'POST', body: '{"cart":1}' }); };
+        $('#open').onclick = () => { $('#dlg').hidden = false; $('#keep').focus(); };
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#dlg').hidden) { $('#dlg').hidden = true; if (clean) $('#open').focus(); else document.activeElement.blur(); } });
+        $('#del').onclick = () => { $('#todo li').remove(); $('#undo').hidden = false; };
+        $('#undo').onclick = () => { const li = document.createElement('li'); li.textContent = clean ? 'Milk' : 'Milk (restored)'; $('#todo').prepend(li); $('#undo').hidden = true; };
+      </script>`, '.list { min-height: 40px; border: 1px solid ' + c.line + '; } #dlg { position: absolute; top: 300px; left: 300px; }');
+        await p.route('http://127.0.0.1:9/probes**', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+        await p.route('http://127.0.0.1:9/order', async (r) => { await new Promise((ok) => setTimeout(ok, 300)); await r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }); });
+        const run = async (url) => {
+            const got = [];
+            const probe = new Prober(p, (f) => got.push(`${f.kind} ${f.message}`), () => p.waitForLoadState('domcontentloaded'));
+            await p.goto(url);
+            await probe.look();
+            await p.click('#rename');
+            await probe.look();
+            await probe.reload();
+            await probe.drag(p.locator('#a .card').first(), p.locator('#b'), '#a .card');
+            await probe.dblclick(p.locator('#order'), '#order');
+            await p.click('#open');
+            await probe.close('#open');
+            const before = (await snap(p));
+            await p.click('#del');
+            await probe.undo(p.locator('#undo'), '#undo', before);
+            return got;
+        };
+        const bad = await run('http://127.0.0.1:9/probes');
+        const summary = bad.join('\n');
+        expect.soft(bad.some((x) => x.startsWith('reload-differs') && x.includes('Roadmap') && !/Edit card|Required|Saving/.test(x)), summary).toBe(true);
+        expect.soft(bad.some((x) => x.startsWith('item-lost')), summary).toBe(true);
+        expect.soft(bad.some((x) => x.startsWith('double-submit') && x.includes('POST')), summary).toBe(true);
+        expect.soft(bad.some((x) => x.startsWith('focus-lost')), summary).toBe(true);
+        expect.soft(bad.some((x) => x.startsWith('undo-differs') && x.includes('Milk')), summary).toBe(true);
+        expect(await run('http://127.0.0.1:9/probes?clean=1')).toEqual([]);
+    });
+    test('a declared style is enforced: type, family, spacing and radius off its scales are flagged, values on them are not', async ({ page: p }) => {
+        const spec = { colors: { ground: eye.theme.ground }, type: { families: ['Arial'], sizes: [14, 20], weights: [400, 700] }, space: [8, 16], radii: [4] };
+        const html = page(`
+      <div class="ok"><h2>Title</h2><p>Body text</p><button>Fine</button></div>
+      <p id="odd-size">Odd size</p><p id="odd-font">Odd font</p><div id="odd-pad">Odd padding</div><div id="odd-round">Odd corner</div>`, `body, button { font: 400 14px Arial; } h2 { font: 700 20px Arial; margin: 16px 0; } p { margin: 8px 0; } button { padding: 8px 16px; border-radius: 4px; border: 1px solid ${c.line}; background: ${c.surface}; color: ${c.text}; }
+       #odd-size { font-size: 15px; } #odd-font { font-family: "Courier New"; } #odd-pad { padding: 10px; } #odd-round { border-radius: 12px; background: ${c.surface}; }`);
+        await p.route('http://127.0.0.1:9/style', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+        const obs = await observe(p, { ...looks, style: spec }, { scenario: 'selftest', test: 'style', axe: false });
+        await p.goto('http://127.0.0.1:9/style');
+        await p.waitForTimeout(300);
+        await obs.done();
+        const got = mine('style').filter((f) => f.source === 'style').map((f) => `${f.kind} ${f.selector}`).sort();
+        expect(got).toEqual(['off-family p#odd-font', 'off-scale-radius div#odd-round', 'off-scale-space div#odd-pad', 'off-scale-type p#odd-size']);
     });
 }

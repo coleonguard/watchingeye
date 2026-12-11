@@ -82,7 +82,7 @@ export type Merged = Finding & {
 };
 
 /** A selector with attribute values dropped: span[data-tip="Billing: pass"] and span[data-tip="Search: pass"] are one kind of element. */
-export const shape = (sel: string) => sel.replace(/\[([\w:-]+)(?:[~|^$*]?=(?:"[^"]*"|'[^']*'|[^\]]*))?\]/g, '[$1]');
+export const shape = (sel: string) => sel.replace(/\[([\w:-]+)(?:[~|^$*]?=(?:"[^"]*"|'[^']*'|[^\]]*))?\]/g, '[$1]').replace(/:nth-(of-type|child)\(\d+\)/g, '');
 
 /** A message with what changes between runs taken out: quoted text, and any word with a digit in it (ids, hashes, line numbers). */
 export const normalise = (m: string) => m.replace(/"[^"]*"|'[^']*'|“[^”]*”/g, '""').replace(/[\w.-]*\d[\w.-]*/g, '#').replace(/\s+/g, ' ').trim();
@@ -99,7 +99,7 @@ export function placeOf(url: string): string {
  * message without ids and numbers; for whole-page kinds like sideways scroll, plus the page). Scenario, width and run do not change it.
  */
 /** Kinds about a whole page with no element to name: the page is what tells one apart from another. */
-const PAGE_KINDS = new Set(['sideways-scroll', 'visual-change', 'page-unresponsive']);
+const PAGE_KINDS = new Set(['sideways-scroll', 'visual-change', 'page-unresponsive', 'reload-differs']);
 
 export function stableId(f: Pick<Finding, 'kind' | 'selector' | 'message' | 'url'>): string {
   const what = f.selector ? shape(f.selector) : `${normalise(f.message)}${PAGE_KINDS.has(f.kind) && f.url ? `|${placeOf(f.url)}` : ''}`;
