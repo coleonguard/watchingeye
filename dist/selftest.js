@@ -205,7 +205,7 @@ export function selftest(eye) {
         expect(mine('late').filter((f) => f.kind === 'pass-not-backed' && f.message.includes('DRC saved')).length).toBeGreaterThanOrEqual(1);
     });
     test('claims in words are checked against the page\'s own API: success words, counts, and "updated just now" after a failed refresh', async ({ page: p }) => {
-        const words = { ...eye, evidence: { pass, scopeAttr: 'data-scope' } };
+        const words = { ...eye, style: undefined, evidence: { pass, scopeAttr: 'data-scope' } };
         const body = (ok) => JSON.stringify({ services: [{ id: 'billing', title: 'Billing', status: ok ? 'up' : 'down' }, { id: 'search', title: 'Search', status: 'up' }, { id: 'auth', title: 'Auth', status: 'up' }] });
         const screen = (api, n) => page(`<div id="a">Loading</div><script>
       fetch('${api}').then((r) => r.json()).then(() => { a.innerHTML = '<h1>Status</h1><p id="ok">All systems operational</p><p id="n">${n} of 3 healthy</p><p id="fresh">Updated just now</p>'; });

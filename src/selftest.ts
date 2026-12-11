@@ -216,7 +216,7 @@ export function selftest<A extends App, S extends Scenario<A>>(eye: Eye<A, S> | 
   });
 
   test('claims in words are checked against the page\'s own API: success words, counts, and "updated just now" after a failed refresh', async ({ page: p }) => {
-    const words: Looks = { ...eye, evidence: { pass, scopeAttr: 'data-scope' } };
+    const words: Looks = { ...eye, style: undefined, evidence: { pass, scopeAttr: 'data-scope' } };
     const body = (ok: boolean) => JSON.stringify({ services: [{ id: 'billing', title: 'Billing', status: ok ? 'up' : 'down' }, { id: 'search', title: 'Search', status: 'up' }, { id: 'auth', title: 'Auth', status: 'up' }] });
     const screen = (api: string, n: number) => page(`<div id="a">Loading</div><script>
       fetch('${api}').then((r) => r.json()).then(() => { a.innerHTML = '<h1>Status</h1><p id="ok">All systems operational</p><p id="n">${n} of 3 healthy</p><p id="fresh">Updated just now</p>'; });
