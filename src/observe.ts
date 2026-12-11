@@ -75,8 +75,9 @@ export async function observe<A extends App>(page: Page, looks: Looks | Eye<A>, 
   const clean = (u: string) => scrub(u, secrets);
 
   // The browser logs every 4xx/5xx as "Failed to load resource"; the response listener reports those with the URL.
-  page.on('console', (m) => { if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) add({ source: 'console', kind: 'console-error', severity: 'high', url: clean(page.url()), message: m.text().slice(0, 300) }); });
-  page.on('pageerror', (e) => add({ source: 'console', kind: 'page-error', severity: 'high', url: clean(page.url()), message: `${e.name}: ${e.message}`.slice(0, 300), extra: { stack: (e.stack ?? '').split('\n').slice(1, 6).map((l) => l.trim()).join(' | ') } }));
+  // After the eye's last look the test is tearing down (an app stopped under a save in flight): not the app's errors.
+  page.on('console', (m) => { if (!closed && m.type() === 'error' && !m.text().startsWith('Failed to load resource')) add({ source: 'console', kind: 'console-error', severity: 'high', url: clean(page.url()), message: m.text().slice(0, 300) }); });
+  page.on('pageerror', (e) => !closed && add({ source: 'console', kind: 'page-error', severity: 'high', url: clean(page.url()), message: `${e.name}: ${e.message}`.slice(0, 300), extra: { stack: (e.stack ?? '').split('\n').slice(1, 6).map((l) => l.trim()).join(' | ') } }));
   page.on('requestfailed', (r) => {
     const why = r.failure()?.errorText ?? '';
     if (/ERR_ABORTED|NS_BINDING_ABORTED/.test(why) || closed) return; // navigation and teardown cancel requests
@@ -243,7 +244,22 @@ async function capture(page: Page, sig: string, ctx: Ctx, add: Add, pre?: Seen) 
       let axe = new AxeBuilder({ page }).exclude('canvas');
       for (const sel of looks.ignore ?? []) axe = axe.exclude(sel);
       // WCAG A/AA through 2.2 (target size included) by default, plus one heading per page.
+      // Fades and slides still running would make text read faint: let the finite ones finish (a second at most).
+      await page.evaluate(() => Promise.race([
+        Promise.all(document.getAnimations().filter((a) => a.playState === 'running' && Number.isFinite(Number(a.effect?.getComputedTiming().endTime))).map((a) => a.finished.catch(() => undefined))),
+        new Promise((r) => setTimeout(r, 1000)),
+      ])).catch(() => undefined);
       const r = await axe.options({ runOnly: { type: 'tag', values: looks.axe?.tags ?? DEFAULT_AXE_TAGS }, rules: looks.axe?.rules ?? { 'page-has-heading-one': { enabled: true } } }).analyze();
+      // Contrast measured while text fades in (a script-driven fade the browser does not list) is not the
+      // contrast the person reads: look again and keep what is still too faint.
+      const faint = r.violations.find((v) => v.id === 'color-contrast');
+      if (faint) {
+        await page.waitForTimeout(700);
+        const again = await new AxeBuilder({ page }).withRules(['color-contrast']).analyze().catch(() => null);
+        const still = new Set((again?.violations ?? []).flatMap((v) => v.nodes.map((n) => n.target.join(' '))));
+        faint.nodes = again ? faint.nodes.filter((n) => still.has(n.target.join(' '))) : faint.nodes;
+        if (!faint.nodes.length) r.violations = r.violations.filter((v) => v !== faint);
+      }
       for (const v of r.violations) {
         const sev = v.impact === 'critical' || v.impact === 'serious' ? 'medium' : 'low';
         for (const n of v.nodes.slice(0, 5)) add({ ...at, source: 'axe', kind: `axe:${v.id}`, severity: sev, selector: n.target.join(' '), message: `${v.help}: ${n.failureSummary?.split('\n').slice(1, 2).join(' ').trim() ?? ''}`.slice(0, 300) });

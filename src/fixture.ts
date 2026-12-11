@@ -43,7 +43,9 @@ export function watchFixture<A extends App, S extends Scenario<A>>(eye: Eye<A, S
       await use((path) => { if (!app) throw new Error('open() needs test.use({ scenario })'); return openUrl(app, path ?? paths[0] ?? '/'); });
     },
     // The page depends on the app, so it closes first: no "Failed to fetch" from a server already gone.
-    page: async ({ page, app: _app }, use) => { await use(page); },
+    // Teardown runs in reverse: the app was set up after the page, so it would stop first, under a page still
+    // saving. Close the page here, while the app still answers.
+    page: async ({ page, app: _app }, use) => { await use(page); await page.close().catch(() => undefined); },
     eyeObserver: [async ({ page, app, scenario }, use, info) => {
       if (!flag('WATCHINGEYE')) { await use(null); return; }
       const sc = full.scenarios?.find((x) => x.name === scenario);

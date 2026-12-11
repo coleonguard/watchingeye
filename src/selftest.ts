@@ -407,7 +407,7 @@ export function selftest<A extends App, S extends Scenario<A>>(eye: Eye<A, S> | 
 
   test('probes across actions: a reload that loses a rename, a drag that loses a card, a double order, focus dropped by a dialog, an undo that does not undo; each clean twin is quiet', async ({ page: p }) => {
     const html = page(`
-      <h1 id="title"></h1><button id="rename">Rename</button><aside id="drawer" hidden><h2>Edit card</h2></aside><span id="err"></span><span id="status"></span>
+      <h1 id="title"></h1><button id="rename">Rename</button><aside id="drawer" hidden><h2>Edit card</h2></aside><span id="err"></span><span id="status"></span><section id="summary"><p>Summary text</p></section>
       <ul id="a" class="list"><li draggable="true" class="card">One</li><li draggable="true" class="card">Two</li></ul>
       <ul id="b" class="list"></ul>
       <button id="order">Place order</button>
@@ -417,8 +417,8 @@ export function selftest<A extends App, S extends Scenario<A>>(eye: Eye<A, S> | 
         const clean = location.search.includes('clean');
         const $ = (s) => document.querySelector(s);
         $('#title').textContent = localStorage.getItem('title') || 'Board';
-        // The same action opens a drawer, fills an error line and shows progress: page state, not data.
-        $('#rename').onclick = () => { $('#title').textContent = 'Roadmap'; $('#drawer').hidden = false; $('#err').textContent = 'Required'; $('#status').textContent = 'Saving…'; localStorage.setItem(clean ? 'title' : 'titles', 'Roadmap'); };
+        // The same action opens a drawer, fills an error line, shows progress, swaps a panel for another: page state, not data.
+        $('#rename').onclick = () => { $('#title').textContent = 'Roadmap'; $('#drawer').hidden = false; $('#err').textContent = 'Required'; $('#status').textContent = 'Saving…'; $('#summary').remove(); const pn = document.createElement('section'); pn.innerHTML = '<p>Checks panel</p><p>Ask agent</p>'; document.body.append(pn); localStorage.setItem(clean ? 'title' : 'titles', 'Roadmap'); };
         let dragged = null;
         for (const li of document.querySelectorAll('.card')) li.addEventListener('dragstart', () => { dragged = li; });
         for (const ul of document.querySelectorAll('.list')) {
@@ -452,12 +452,48 @@ export function selftest<A extends App, S extends Scenario<A>>(eye: Eye<A, S> | 
     };
     const bad = await run('http://127.0.0.1:9/probes');
     const summary = bad.join('\n');
-    expect.soft(bad.some((x) => x.startsWith('reload-differs') && x.includes('Roadmap') && !/Edit card|Required|Saving/.test(x)), summary).toBe(true);
+    expect.soft(bad.some((x) => x.startsWith('reload-differs') && x.includes('Roadmap') && !/Edit card|Required|Saving|Checks panel|Ask agent|Summary text/.test(x)), summary).toBe(true);
     expect.soft(bad.some((x) => x.startsWith('item-lost')), summary).toBe(true);
     expect.soft(bad.some((x) => x.startsWith('double-submit') && x.includes('POST')), summary).toBe(true);
     expect.soft(bad.some((x) => x.startsWith('focus-lost')), summary).toBe(true);
     expect.soft(bad.some((x) => x.startsWith('undo-differs') && x.includes('Milk')), summary).toBe(true);
     expect(await run('http://127.0.0.1:9/probes?clean=1')).toEqual([]);
+  });
+
+  test('text fading in is checked for contrast once it has faded in; text that stays faint is still flagged', async ({ page: p }) => {
+    const html = page(`<main><h1>Fade</h1><ul id="list"></ul><p style="color:${c.line}">Always faint</p></main>
+      <script>
+        // A row lands just as the check runs (when axe arrives) and fades in by script, as animation libraries do:
+        // the browser lists no animation for it.
+        const wait = setInterval(() => {
+          if (!window.axe) return;
+          clearInterval(wait);
+          const li = document.createElement('li'); li.textContent = 'Fading row'; li.style.opacity = '0.3'; document.getElementById('list').append(li);
+          const t0 = performance.now();
+          const step = (t) => { const k = Math.min(1, (t - t0) / 500); li.style.opacity = String(0.3 + 0.7 * k); if (k < 1) requestAnimationFrame(step); };
+          requestAnimationFrame(step);
+        }, 1);
+      </script>`);
+    await p.route('**/fade', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const obs = await observe(p, looks, { scenario: 'selftest', test: 'fade' });
+    await p.goto('http://127.0.0.1:9/fade');
+    await p.waitForTimeout(150);
+    await obs.snap();
+    await obs.done();
+    // The faint line is the theme's line colour (near the ground, light or dark); the row fades in to its text colour.
+    expect(mine('fade').filter((f) => f.kind === 'axe:color-contrast').map((f) => f.selector)).toEqual(['p']);
+  });
+
+  test('an error the page raises after the eye\'s last look (teardown stopping the app mid-save) is not the app\'s', async ({ page: p }) => {
+    await p.route('**/late', (r) => r.fulfill({ contentType: 'text/html', body: page('<h1>Late</h1>') }));
+    const obs = await observe(p, looks, { scenario: 'selftest', test: 'late', axe: false });
+    await p.goto('http://127.0.0.1:9/late');
+    await p.evaluate(() => { setTimeout(() => { throw new Error('during the test'); }, 0); });
+    await p.waitForTimeout(200);
+    await obs.done();
+    await p.evaluate(() => { setTimeout(() => { throw new Error('after the last look'); }, 0); console.error('after the last look'); });
+    await p.waitForTimeout(200);
+    expect(mine('late').filter((f) => /page-error|console-error/.test(f.kind)).map((f) => f.message)).toEqual([expect.stringContaining('during the test')]);
   });
 
   test('a declared style is enforced: type, family, spacing and radius off its scales are flagged, values on them are not', async ({ page: p }) => {

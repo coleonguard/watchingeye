@@ -96,4 +96,21 @@ What building them turned up in the library:
 - **Cancelled responses still count.** A double submit counts requests that weren't refused. The page navigated after the first order, which cancelled the second response, but the server had already taken both orders.
 - **Native dragging.** Links are natively draggable. Only `draggable="true"` makes an item, and a drag that navigates is not counted.
 
-The renamed-column bug is only reached when the monkey opens the column menu, and planted bug #1 (that menu sits under the sticky header) gets in the way. In one run, a `reload-differs` came from switching boards quickly instead (listed as `R1` in `expect.mjs`). `route()` has no guard against overlapping calls, so a board that finished loading late could be drawn over the newer URL. That race looks like a real, unplanted bug, but its replay did not reproduce it, so it is unconfirmed.
+The renamed-column bug is only reached when the monkey opens the column menu, and planted bug #1 (that menu sits under the sticky header) gets in the way. In one run, a `reload-differs` came from switching boards quickly instead (listed as `R1` in `expect.mjs`). `route()` has no guard against overlapping calls, so a board that finished loading late could be drawn over the newer URL. That race is a real, unplanted bug: a later run replayed it in 5 steps (switch boards, go home, and the late board is drawn at `/`). A menu opened on the old board is wiped the same way and drops focus (`R2`).
+
+## Then on a real app: Copperline
+
+The first sweep of Copperline (a circuit studio) with the probes found 8 new problems.
+
+| Finding | Verdict | What changed |
+|---|---|---|
+| `focus-lost`: Escape from a result's details left focus on the page | **Real.** The drawer replaces the results strip, so the result that opened it was unmounted | Fixed in Copperline, with an e2e test |
+| `reload-differs` ×2: a reload "lost" a panel and a form the click had opened | False positive | Reload counts text changed in place and rows added to a list that was there. A panel or form an action opens is page state a reload may close |
+| `reload-differs` ×2: agent activity rows lost on reload | Unconfirmed: the replays did not show them again | Rows the agent added in the background, not by the last action. Left as is |
+| `axe:color-contrast` ×3: history text at 2.9:1 | False positive: axe ran while the rows faded in (opacity 0.68) | Finite animations finish before axe, and a contrast failure must still be there 700 ms later |
+
+The demos turned up two more:
+- **A page error during teardown is not the app's.** Fixtures tear down in reverse setup order, so an app set up after the page stopped first, under a page still saving. The fixture now closes the page first, and errors after the eye's last look are ignored.
+- **A test's colours must come from the theme.** The self-tests run with each demo's eye, so a "faint" grey hard-coded for a dark ground was readable on checkout's light one.
+
+A drag now goes to lists not yet dropped on first, and to an empty one half the time. Uniform choice made the empty-column bug a coin flip per run.

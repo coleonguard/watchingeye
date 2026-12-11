@@ -30,9 +30,11 @@ const planted = [
 const misses = [
   { id: 'M3', about: 'resize listener leaked per navigation', match: () => false },
   { id: 'M4', about: 'burndown canvas covers cards', match: (f) => has(f, 'covered', 'canvas') },
-  // Not planted: switching boards quickly can draw a late board over the newer URL (route() has no guard), and a
-  // reload then shows the right one. Seen once; its replay did not reproduce it. See README "Second round".
-  { id: 'R1', about: 'late board drawn over a newer route (unplanted race, unconfirmed)', match: (f) => has(f, 'reload-differs', 'monkey') && !planted[7].match(f) },
+  // Not planted, found by the probes: route() has no guard, so a board that loads late is drawn over a newer route
+  // (switch boards, then go home: the board shows at "/"). A reload shows the right page. Replayed in 5 steps.
+  { id: 'R1', about: 'late board drawn over a newer route (unplanted race)', match: (f) => has(f, 'reload-differs', 'monkey') && !planted[7].match(f) },
+  // The same race: a column menu opened on the old board is wiped by the late one, and focus falls to the page.
+  { id: 'R2', about: 'focus lost when a late board redraws under an open column menu (same race)', match: (f) => has(f, 'focus-lost', 'monkey') && /Column menu/.test(f.message) },
 ];
 
 let failed = false;

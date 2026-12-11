@@ -105,6 +105,8 @@ export async function monkey(page: Page, origin: string, seed: number, steps: nu
   const did = (st: Step) => o.steps?.push({ ...st, at: Date.now() });
   // Paths, not URLs: a replay runs against a fresh app on another port.
   const rel = (u: string) => { try { const x = new URL(u); return x.pathname + x.search + x.hash; } catch { return u; } };
+  /** Lists something was dropped on, by page: each gets a turn before any gets a second. */
+  const dropped = new Set<string>();
   const home = o.home ?? page.url();
   const sigNow = () => page.evaluate(() => (window as unknown as { __eyeSignature?: () => string }).__eyeSignature?.() ?? `${location.href}|${document.body?.innerHTML.length}`).catch(() => '');
   let lastSig = '', same = 0;
@@ -213,8 +215,9 @@ export async function monkey(page: Page, origin: string, seed: number, steps: nu
       // The list a card sits in, and what holds that list (an empty list is often zero high: its column is not).
       const kind = (e: Element) => `${e.tagName}.${[...e.classList].sort().join('.')}`;
       const kinds = new Set([...document.querySelectorAll('[draggable="true"]')].flatMap((d) => [d.parentElement, d.parentElement?.parentElement]).filter((p): p is HTMLElement => !!p && p !== document.body).map(kind));
-      return [...document.querySelectorAll<HTMLElement>('body *')].filter((e) => kinds.has(kind(e)) && e.getBoundingClientRect().height > 8).map((e) => sel(e)).filter(Boolean);
-    }).catch(() => [] as string[]) : [];
+      return [...document.querySelectorAll<HTMLElement>('body *')].filter((e) => kinds.has(kind(e)) && e.getBoundingClientRect().height > 8)
+        .map((e) => ({ sel: sel(e), empty: !e.querySelector('[draggable="true"]') })).filter((z) => z.sel);
+    }).catch(() => [] as { sel: string; empty: boolean }[]) : [];
     if (!targets) { await page.waitForLoadState('domcontentloaded').catch(() => undefined); note('page changed'); continue; }
     // What a person would call the control, the same on every visit: role and name, digits as #.
     const ckey = (x: (typeof all)[number]) => `${x.role || x.tag.toLowerCase()}|${(x.name || x.label).replace(/\d+/g, '#').slice(0, 60)}`;
@@ -261,7 +264,12 @@ export async function monkey(page: Page, origin: string, seed: number, steps: nu
       } else if (t.draggable && (targets.length > 1 || zones.length) && r() < 0.6) {
         // Half the time onto a list (an empty column takes no click target), else onto another control.
         if (zones.length && (targets.length < 2 || r() < 0.5)) {
-          const z = zones[Math.floor(r() * zones.length)]!;
+          // Lists not dropped on yet first, and of those an empty one half the time: the edge a drop gets wrong.
+          const fresh = zones.filter((x) => !dropped.has(`${rel(page.url())} ${x.sel}`));
+          const pool = fresh.length ? fresh : zones;
+          const empty = pool.filter((x) => x.empty);
+          const z = (empty.length && r() < 0.5 ? empty[Math.floor(r() * empty.length)]! : pool[Math.floor(r() * pool.length)]!).sel;
+          dropped.add(`${rel(page.url())} ${z}`);
           did({ op: 'drag', target: tgt(t), to: { css: z } });
           if (probe) await probe.drag(el, page.locator(z).first(), t.sel || t.label); else await el.dragTo(page.locator(z).first(), { timeout: 2000 });
           note(`drag ${t.label || t.tag} into ${z}`);

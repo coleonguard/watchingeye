@@ -14,8 +14,9 @@ export const settle = (page: Page) => page.waitForTimeout(1000);
 
 /** Each flow gets its own fresh app with the small sprint board (and the Ops board) seeded. */
 export const test = base.test.extend<{ app: App; boards: { sprint: string; ops: string } }>({
-  // The page depends on the app, so the app outlives the page (and the eye's last look at it).
-  page: async ({ page, app }, use) => { void app; await use(page); },
+  // Teardown runs in reverse setup order, so the app (set up after the page) would stop first, under a page still
+  // saving. Close the page here, while the app still answers.
+  page: async ({ page, app }, use) => { void app; await use(page); await page.close().catch(() => undefined); },
   app: async ({}, use) => {
     const app = await launch(eye, eye.scenarios.find((s) => s.name === 'fresh')!);
     await use(app);

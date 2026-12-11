@@ -115,18 +115,29 @@ export class Prober {
         this.current = after;
         if (!prior || !cur || !after || prior.url !== cur.url || cur.url !== after.url)
             return;
-        const now = new Set(after.texts), was = new Set(cur.texts), had = new Set(prior.dom);
+        const now = new Set(after.texts), was = new Set(cur.texts), before = new Set(prior.texts), had = new Set(prior.dom), has = new Set(cur.dom);
         const busy = (t) => /(…|\.\.\.)$/.test(t);
+        const parent = (at) => at.includes(' > ') ? at.slice(0, at.lastIndexOf(' > ')) : '';
+        const kind = (at) => at.slice(at.lastIndexOf(' > ') + 3).replace(/:nth-of-type\(\d+\)$/, '');
+        // A new row in a list that was there: a sibling of the same kind existed before the action.
+        const newRow = (at) => { const up = parent(at); return !!up && prior.dom.some((d) => d !== at && parent(d) === up && kind(d) === kind(at)); };
         const lost = [], back = [];
         for (const [at, t] of Object.entries(cur.els)) {
-            if (prior.els[at] === t || busy(t) || now.has(t) || after.els[at] === t)
+            if (prior.els[at] === t || busy(t) || now.has(t) || before.has(t) || after.els[at] === t)
                 continue;
-            if (prior.els[at] === undefined && had.has(at))
-                continue;
+            if (prior.els[at] === undefined) {
+                // Not a change in place: it counts only as a row added to a list. A panel or form the action opened is
+                // page state that a reload may close.
+                if (had.has(at) || !newRow(at))
+                    continue;
+            }
             lost.push(t);
         }
         for (const [at, t] of Object.entries(prior.els)) {
             if (cur.els[at] !== undefined || was.has(t) || busy(t))
+                continue;
+            // Taken out of a container that is still there (a row deleted), not a whole panel closed.
+            if (!has.has(parent(at)))
                 continue;
             if (after.els[at] === t)
                 back.push(t);
