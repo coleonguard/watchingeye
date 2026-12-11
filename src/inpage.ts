@@ -118,8 +118,11 @@ export function installEye(o: InPageOptions) {
         const ix = Math.max(0, Math.min(r.right, L.right) - Math.max(r.left, L.left));
         const iy = Math.max(0, Math.min(r.bottom, L.bottom) - Math.max(r.top, L.top));
         if (ix * iy > 0.25 * r.width * r.height && myLayer) {
-          // Only when the covering layer came later (painted above): compare document order of the layers.
-          if (myLayer.compareDocumentPosition(layer) & Node.DOCUMENT_POSITION_FOLLOWING || layer.getAttribute('role') === 'tooltip') {
+          // A tip over a menu is always wrong (tips take no pointer, so ask where it sits, not what is hit).
+          // Any other layer covers the control only if it is what is actually drawn at the control's centre:
+          // z-index decides that, not document order.
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          if (layer.getAttribute('role') === 'tooltip' || (hit && layer.contains(hit))) {
             seen.covered.push({ selector: selectorOf(el), by: selectorOf(layer), box: box(r), inLayer: true });
           }
         }

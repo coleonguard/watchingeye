@@ -114,6 +114,20 @@ export function selftest(eye) {
         await obs.done();
         expect(mine('gone').filter((f) => f.kind === 'pass-not-backed').map((f) => f.message)).toEqual([expect.stringContaining('cannot be reached')]);
     });
+    test('a menu painted above a later dialog is not covered by it; a menu really under one is', async ({ page: p }) => {
+        const html = page(`
+      <div role="menu" style="position:absolute;top:60px;left:20px;z-index:40;background:${c.surface};padding:8px"><button role="menuitem">Above</button></div>
+      <div role="dialog" aria-label="Late card" style="position:absolute;top:50px;left:10px;width:200px;height:80px;background:${c.line}"></div>
+      <div role="menu" style="position:absolute;top:260px;left:20px;background:${c.surface};padding:8px"><button role="menuitem">Below</button></div>
+      <div role="dialog" aria-label="Late card two" style="position:absolute;top:250px;left:10px;width:200px;height:80px;background:${c.line}"></div>`);
+        await p.route('**/layers', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+        const obs = await observe(p, looks, { scenario: 'selftest', test: 'layers', axe: false });
+        await p.goto('http://127.0.0.1:9/layers');
+        await p.waitForTimeout(600);
+        await obs.done();
+        expect(mine('layers').filter((f) => f.kind === 'covered').map((f) => f.selector)).toEqual([expect.stringContaining('menuitem')]);
+        expect(mine('layers').filter((f) => f.kind === 'covered').map((f) => f.message).join()).toContain('Late card two');
+    });
     test('text scrolled out of a panel or hidden by a line clamp is not "overlapping"', async ({ page: p }) => {
         const html = page(`
       <header style="position:fixed;top:0;left:0;right:0;height:40px;background:${eye.theme.ground};z-index:1">Header words here</header>
