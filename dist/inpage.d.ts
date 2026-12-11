@@ -51,11 +51,27 @@ export type Seen = {
         scope?: string;
         context: string;
     }[];
+    /** Text that claims something in words: success ("All systems operational"), a count ("7 of 8 healthy"), freshness ("updated just now"). */
+    claims: {
+        selector: string;
+        text: string;
+        box: Box;
+        scope?: string;
+        context: string;
+    }[];
     brokenImages: {
         selector: string;
         src: string;
         box: Box;
     }[];
+    /** A dialog that says aria-modal while the page around it still takes clicks. */
+    modalLeaks: {
+        selector: string;
+        label: string;
+        box: Box;
+    }[];
+    /** Boxes of the regions the eye was told to ignore: the pixel scan skips them too. */
+    ignored: Box[];
 };
 export type InPageOptions = {
     /** Selectors the rules skip, joined with commas. */
@@ -72,5 +88,9 @@ export type InPageOptions = {
     tipAttrs: string[];
     /** Query parameters to hide in image URLs. */
     secrets: string[];
+    /** The app's own overlays (selectors) beyond menus, dialogs and tooltips. */
+    layers?: string;
+    /** Success words (a regex source, case-insensitive), or null when the app has no evidence to check claims against. */
+    claimWords?: string | null;
 };
 export declare function installEye(o: InPageOptions): void;

@@ -11,16 +11,21 @@ const literal = (s) => new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
 export function sweepConfig(o) {
     process.env.WATCHINGEYE = '1';
     process.env.WATCHINGEYE_OUT = resolve(o.out);
+    if (o.title)
+        process.env.WATCHINGEYE_TITLE = o.title;
     return {
         timeout: 600_000,
+        // Each seed, scenario and flow is its own test: run them side by side, not one file at a time.
+        fullyParallel: true,
         workers: Number(process.env.WATCHINGEYE_WORKERS ?? o.workers ?? 3),
         reporter: [['list'], [here('reporter'), { title: o.title }]],
+        globalSetup: here('setup'),
         globalTeardown: here('teardown'),
         // Software WebGL, so canvases draw the same on every machine.
         use: { launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }, ...o.use },
         projects: [
             ...KINDS.map((k) => ({ name: k, testDir: o.sweeps, testMatch: o.match ?? '**/*.sweep.ts', grep: literal(tag(k)) })),
-            ...(o.flows ? [{ name: 'flows', testDir: o.flows.testDir, ...(o.flows.testMatch ? { testMatch: o.flows.testMatch } : {}), use: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, ...o.flows.use } }] : []),
+            ...(o.flows ? [{ name: 'flows', testDir: o.flows.testDir, timeout: o.flows.timeout ?? 60_000, ...(o.flows.testMatch ? { testMatch: o.flows.testMatch } : {}), use: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, ...o.flows.use } }] : []),
         ],
     };
 }

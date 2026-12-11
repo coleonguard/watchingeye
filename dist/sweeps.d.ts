@@ -1,4 +1,5 @@
 import { type App, type Eye, type Scenario } from './config.js';
+import { type Step } from './replay.js';
 /** The tag each kind of sweep puts in its titles; `sweepConfig` makes one Playwright project per tag. */
 export declare const KINDS: readonly ["selftest", "routes", "monkey", "crawl"];
 export type Kind = (typeof KINDS)[number];
@@ -14,3 +15,17 @@ export declare function routes<A extends App, S extends Scenario<A>>(eye: Eye<A,
 export declare function monkeys<A extends App, S extends Scenario<A>>(eye: Eye<A, S>): void;
 /** Outside crawlers on the scenarios marked `crawl`: qa-agent when installed, Explorbot when installed and given a key. */
 export declare function crawl<A extends App, S extends Scenario<A>>(eye: Eye<A, S>): void;
+/** What a replay found out about one problem: written as run/repro/<id>.json, read by the report. */
+export type ReproRecord = {
+    id: string;
+    kind: string;
+    scenario: string;
+    reproduced: boolean;
+    from: number;
+    steps: number;
+    replays: number;
+    spec?: string;
+    message: string;
+    selector?: string;
+    prefix: Step[];
+};

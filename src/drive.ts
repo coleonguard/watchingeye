@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { DEFAULT_AVOID, DEFAULT_WORDS, scrub, type Eye } from './config.js';
 import { type Finding, record } from './findings.js';
+import type { Step } from './replay.js';
 
 /** Open a URL and wait until the app says it is drawn (the eye's `ready`), then for the network to calm. */
 export async function openAndWait(page: Page, url: string, eye?: Pick<Eye, 'ready'>) {
@@ -53,7 +54,28 @@ export function rng(seed: number) {
   return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-export type MonkeyOptions = { avoid?: RegExp; words?: string[]; onStep?: (line: string) => void };
+/** Who took a click, from Playwright's error ("<div id=drawer> intercepts pointer events"), or null. */
+export function interceptedBy(e: unknown): string | null {
+  const m = /<([a-z][^>]{0,200})>(?:[^<]{0,80}<\/[a-z0-9-]+>)? (?:from <[^>]*> subtree )?intercepts pointer events/i.exec(String((e as Error)?.message ?? e));
+  return m ? m[1]!.slice(0, 80) : null;
+}
+
+/** The finding for a click something else took: the monkey's, and a replay's, so both have the same id. */
+export const coveredClick = (page: Page, selector: string, label: string, by: string) => ({ at: Date.now(), source: 'monkey', kind: 'covered', severity: 'medium' as const, url: scrub(page.url()), selector, message: `Clicking "${label}" hits <${by}> instead: something sits over it` });
+
+export type MonkeyOptions = {
+  /** Replaces DEFAULT_AVOID. */
+  avoid?: RegExp;
+  /** Replaces DEFAULT_WORDS. */
+  words?: string[];
+  onStep?: (line: string) => void;
+  /** Where findings the monkey makes itself (a click something else took) are filed. */
+  base?: Pick<Finding, 'scenario' | 'test'>;
+  /** Where to go back to when the screen stops changing for a while (default: where it started). */
+  home?: string;
+  /** Every action as data, with the time it was taken: what a finding is shrunk and replayed from. */
+  steps?: Step[];
+};
 
 /**
  * Drive the page at random for `steps` actions: clicks on what is on screen, typing into fields, Escape and
@@ -67,15 +89,50 @@ export async function monkey(page: Page, origin: string, seed: number, steps: nu
   const flags = (o.avoid ?? DEFAULT_AVOID).flags;
   const log: string[] = [];
   const note = (line: string) => { log.push(line); o.onStep?.(line); };
+  const did = (st: Step) => o.steps?.push({ ...st, at: Date.now() });
+  // Paths, not URLs: a replay runs against a fresh app on another port.
+  const rel = (u: string) => { try { const x = new URL(u); return x.pathname + x.search + x.hash; } catch { return u; } };
+  const home = o.home ?? page.url();
+  const sigNow = () => page.evaluate(() => (window as unknown as { __eyeSignature?: () => string }).__eyeSignature?.() ?? `${location.href}|${document.body?.innerHTML.length}`).catch(() => '');
+  let lastSig = '', same = 0;
+  const told = new Set<string>();
+  const pressed = new Map<string, number>();
   for (let i = 0; i < steps; i++) {
-    if (!page.url().startsWith(origin)) { note('back'); await page.goBack().catch(() => page.goto(origin)); continue; }
+    // Stuck on one screen (nothing left to open, a dialog it cannot leave): start over from home.
+    const sig = await sigNow();
+    same = sig === lastSig ? same + 1 : 0; lastSig = sig;
+    if (same >= 12) { note('stuck: back to the start'); same = 0; did({ op: 'goto', url: rel(home) }); await page.goto(home).catch(() => undefined); continue; }
+    if (!page.url().startsWith(origin)) { note('back'); await page.goBack().catch(() => page.goto(origin)); did({ op: 'goto', url: page.url().startsWith(origin) ? rel(page.url()) : '/' }); continue; }
     const stepStart = Date.now();
     const pick = r();
-    if (pick < 0.08) { await page.keyboard.press('Escape'); note('Escape'); continue; }
-    if (pick < 0.13) { await page.keyboard.press('Tab'); await page.keyboard.press('Enter'); note('Tab Enter'); continue; }
+    if (pick < 0.08) { did({ op: 'press', key: 'Escape' }); await page.keyboard.press('Escape'); note('Escape'); continue; }
+    if (pick < 0.13) { did({ op: 'press', key: 'Tab' }); did({ op: 'press', key: 'Enter' }); await page.keyboard.press('Tab'); await page.keyboard.press('Enter'); note('Tab Enter'); continue; }
     // A click can navigate mid-step: then there is nothing to read until the new page loads.
     const targets = await page.evaluate(([avoidSrc, avoidFlags]) => {
       const no = new RegExp(avoidSrc, avoidFlags);
+      // What a person would call the control: its label, aria-label, placeholder or name, on one line.
+      const nameOf = (el: HTMLElement) => {
+        const f = el as HTMLInputElement;
+        const lab = (f.labels?.[0] ? [...f.labels[0].childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ') : '') || el.getAttribute('aria-label') || f.placeholder || (el.tagName === 'SELECT' ? f.name : '') || (el.tagName === 'SELECT' ? '' : el.textContent) || f.name || '';
+        return lab.replace(/\s+/g, ' ').trim().slice(0, 30);
+      };
+      // Role and accessible name, as getByRole finds them (the replay falls back to the CSS path).
+      const roleOf = (el: HTMLElement) => {
+        const r = el.getAttribute('role'); if (r) return r;
+        const t = (el as HTMLInputElement).type;
+        if (el.tagName === 'A') return 'link';
+        if (el.tagName === 'BUTTON') return 'button';
+        if (el.tagName === 'TEXTAREA') return 'textbox';
+        if (el.tagName === 'SELECT') return (el as HTMLSelectElement).multiple ? 'listbox' : 'combobox';
+        if (el.tagName === 'INPUT') return t === 'checkbox' ? 'checkbox' : t === 'radio' ? 'radio' : /^(button|submit|reset|image)$/.test(t) ? 'button' : t === 'range' ? 'slider' : t === 'search' ? 'searchbox' : 'textbox';
+        return '';
+      };
+      const accName = (el: HTMLElement) => {
+        const f = el as HTMLInputElement;
+        const by = el.getAttribute('aria-labelledby');
+        const n = el.getAttribute('aria-label') || (by ? by.split(/\s+/).map((x) => document.getElementById(x)?.textContent ?? '').join(' ') : '') || (f.labels?.[0]?.textContent ?? '') || (/^(A|BUTTON)$/.test(el.tagName) || el.getAttribute('role') ? el.textContent : '') || el.getAttribute('title') || f.placeholder || '';
+        return n.replace(/\s+/g, ' ').trim();
+      };
       const q = 'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=menuitem], [role=tab], [role=option], [role=checkbox], [role=switch]';
       return [...document.querySelectorAll<HTMLElement>(q)].map((el, i) => {
         el.setAttribute('data-monkey', String(i));
@@ -85,29 +142,59 @@ export async function monkey(page: Page, origin: string, seed: number, steps: nu
         const said = (el.getAttribute('aria-label') ?? el.textContent ?? '') + ' ' + (el.getAttribute('data-tip') ?? el.getAttribute('title') ?? '');
         if (no.test(said)) return null;
         return ok && !/^https?:/.test(href.replace(location.origin, '')) && !href.includes('/download') && !el.hasAttribute('download')
-          ? { i, tag: el.tagName, type: (el as HTMLInputElement).type ?? '', label: (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 30) } : null;
+          ? { i, tag: el.tagName, type: (el as HTMLInputElement).type ?? '', label: nameOf(el), role: roleOf(el), name: accName(el).slice(0, 120), sel: (window as unknown as { __eyeSelectorOf?: (e: Element) => string }).__eyeSelectorOf?.(el) ?? '', options: el.tagName === 'SELECT' ? (el as HTMLSelectElement).options.length : 0, draggable: el.draggable } : null;
       }).filter((x) => x !== null);
     }, [avoid, flags] as const).catch(() => null);
     if (!targets) { await page.waitForLoadState('domcontentloaded').catch(() => undefined); note('page changed'); continue; }
-    if (!targets.length) { await page.mouse.click(Math.floor(r() * 800) + 50, Math.floor(r() * 600) + 50); note('click empty'); continue; }
-    const t = targets[Math.floor(r() * targets.length)]!;
+    if (!targets.length) { const x = Math.floor(r() * 800) + 50, y = Math.floor(r() * 600) + 50; did({ op: 'mouse', x, y }); await page.mouse.click(x, y); note('click empty'); continue; }
+    // Mostly press what has been pressed least: a Help button on every screen must not eat the run.
+    const key = (x: (typeof targets)[number]) => `${x.tag}|${x.label}|${x.sel}`;
+    const least = Math.min(...targets.map((x) => pressed.get(key(x)) ?? 0));
+    const pool = r() < 0.7 ? targets.filter((x) => (pressed.get(key(x)) ?? 0) === least) : targets;
+    const t = pool[Math.floor(r() * pool.length)]!;
+    pressed.set(key(t), (pressed.get(key(t)) ?? 0) + 1);
     const el = page.locator(`[data-monkey="${t.i}"]`);
+    const tgt = (x: typeof t) => ({ ...(x.role && x.name ? { role: x.role, name: x.name } : {}), ...(x.sel ? { css: x.sel } : {}) });
+    let clicking = false;
     try {
       if ((t.tag === 'INPUT' && !/checkbox|radio|button|submit|file/.test(t.type)) || t.tag === 'TEXTAREA') {
         const w = words[Math.floor(r() * words.length)]!;
+        const enter = r() < 0.5;
+        did({ op: 'fill', target: tgt(t), value: w, enter });
         await el.fill(w, { timeout: 2000 });
-        if (r() < 0.5) await el.press('Enter', { timeout: 2000 });
+        if (enter) await el.press('Enter', { timeout: 2000 });
         note(`type ${JSON.stringify(w.slice(0, 20))} into ${t.label || t.tag}`);
       } else if (t.tag === 'SELECT') {
-        await el.selectOption({ index: 0 }, { timeout: 2000 });
-        note(`select in ${t.label}`);
+        const k = Math.floor(r() * Math.max(1, t.options));
+        const picked = await el.selectOption({ index: k }, { timeout: 2000 });
+        did({ op: 'select', target: tgt(t), value: picked[0] ?? '' });
+        const text = await el.evaluate((s, v) => [...(s as HTMLSelectElement).options].find((x) => x.value === v)?.text ?? v, picked[0] ?? '').catch(() => String(k));
+        note(`select ${text.trim().slice(0, 20)} in ${t.label || 'a list'}`);
+      } else if (t.draggable && targets.length > 1 && r() < 0.6) {
+        const other = targets.filter((x) => x.i !== t.i)[Math.floor(r() * (targets.length - 1))]!;
+        did({ op: 'drag', target: tgt(t), to: tgt(other) });
+        await el.dragTo(page.locator(`[data-monkey="${other.i}"]`), { timeout: 2000 });
+        note(`drag ${t.label || t.tag} onto ${other.label || other.tag}`);
       } else if (t.type === 'file') {
         note('skip file input');
       } else {
+        clicking = true;
+        did({ op: 'click', target: tgt(t) });
         await el.click({ timeout: 2000 });
         note(`click ${t.label || t.tag}`);
       }
-    } catch { note(`miss ${t.label || t.tag}`); }
+    } catch (e) {
+      // Playwright says who took the click: that is a control covered on screen, not a monkey problem.
+      let by = clicking ? interceptedBy(e) : null;
+      // Playwright scrolled it under a sticky header: a person scrolls a little further, so not covered.
+      if (by) {
+        const box = await el.boundingBox().catch(() => null);
+        const under = box && t.sel ? await page.evaluate(([x, y, s]) => (window as unknown as { __eyeScrolledUnder?: (x: number, y: number, s: string) => boolean }).__eyeScrolledUnder?.(x, y, s) ?? false, [box.x + box.width / 2, box.y + box.height / 2, t.sel] as const).catch(() => false) : false;
+        if (under) by = null;
+      }
+      if (by && o.base && !told.has(t.label + t.tag) && told.add(t.label + t.tag)) record.finding({ ...o.base, ...coveredClick(page, t.sel || `${t.tag.toLowerCase()}["${t.label}"]`, t.label || t.tag, by) });
+      note(`miss ${t.label || t.tag}${by ? ' (covered)' : ''}`);
+    }
     await page.waitForTimeout(150);
     if (Date.now() - stepStart > 20_000) note(`slow step (${Date.now() - stepStart} ms)`);
   }

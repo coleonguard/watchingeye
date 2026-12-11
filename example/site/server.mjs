@@ -27,6 +27,8 @@ createServer((req, res) => {
     let b = ''; req.on('data', (d) => (b += d)); req.on('end', () => { Object.assign(state.checks, JSON.parse(b)); res.writeHead(200); res.end('{}'); });
     return;
   }
+  if (url.pathname !== '/' && url.pathname !== '/about') { res.writeHead(404, { 'content-type': 'text/html' }); return res.end(page('<h1>Not found</h1>')); }
   res.writeHead(200, { 'content-type': 'text/html' });
-  res.end(url.pathname === '/about' ? page('<h1>About</h1><p>A status page for watchingeye to look at.</p>') : status());
+  // The planted broken link: /changelog does not exist.
+  res.end(url.pathname === '/about' ? page('<h1>About</h1><p>A status page for watchingeye to look at. See the <a href="/changelog">changelog</a>.</p>') : status());
 }).listen(port, '127.0.0.1', () => console.log(`listening ${port}`));

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { hsl, palette, parseColor } from './color.js';
 import type { App, Eye, Scenario, Truth } from './config.js';
-import { keyboardWalk } from './drive.js';
+import { keyboardWalk, monkey } from './drive.js';
 import { type Finding, findings } from './findings.js';
 import { type Looks, observe } from './observe.js';
 
@@ -119,6 +119,234 @@ export function selftest<A extends App, S extends Scenario<A>>(eye: Eye<A, S> | 
     await obs.snap(true);
     await obs.done();
     expect(mine('gone').filter((f) => f.kind === 'pass-not-backed').map((f) => f.message)).toEqual([expect.stringContaining('cannot be reached')]);
+  });
+
+  test('an error in the truth function is reported as itself, not as the app being unreachable', async ({ page: p }) => {
+    test.skip(!pass, 'this eye has no pass colour');
+    const html = page(`<a href="#" data-scope="p/b4"><span ${tip}="DRC: pass" style="color:${pass}">DRC</span></a>`);
+    await p.route('**/truth-error', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const truth = async (): Promise<Truth> => { throw new TypeError('cannot read verdict of undefined'); };
+    const obs = await observe(p, looks, { scenario: 'selftest', test: 'truth-error', truth });
+    await p.goto('http://127.0.0.1:9/truth-error');
+    await p.waitForTimeout(600);
+    await obs.done();
+    const got = mine('truth-error');
+    expect(got.filter((f) => f.kind === 'truth-error').map((f) => f.message)).toEqual([expect.stringContaining('cannot read verdict of undefined')]);
+    expect(got.filter((f) => f.kind === 'pass-not-backed')).toEqual([]);
+  });
+
+  test('a pass mark that no check backs is reported; a scope with one check needs no title', async ({ page: p }) => {
+    test.skip(!pass, 'this eye has no pass colour');
+    const html = page(`
+      <div data-scope="p/one"><span style="color:${pass}">Healthy</span></div>
+      <div data-scope="p/typo"><span style="color:${pass}">Healthy too</span></div>
+      <div data-scope="p/two"><span style="color:${pass}">Fine</span></div>`);
+    await p.route('**/unmatched', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const truth = async (): Promise<Truth> => ({
+      'p/one': { drc: { verdict: 'fail', stale: false, title: 'DRC' } },
+      'p/two': { drc: { verdict: 'pass', stale: false, title: 'DRC' }, erc: { verdict: 'pass', stale: false, title: 'ERC' } },
+    });
+    const obs = await observe(p, looks, { scenario: 'selftest', test: 'unmatched', truth });
+    await p.goto('http://127.0.0.1:9/unmatched');
+    await p.waitForTimeout(600);
+    await obs.done();
+    const got = mine('unmatched');
+    expect(got.filter((f) => f.kind === 'pass-not-backed').map((f) => f.message)).toEqual([expect.stringContaining('on p/one, but the app says fail')]);
+    expect(got.filter((f) => f.kind === 'pass-unmatched').map((f) => f.message).sort()).toEqual([
+      expect.stringContaining('"Fine" on p/two'), expect.stringContaining('"Healthy too" on p/typo')].sort());
+  });
+
+  test('the query string is part of a screen, and a failed page load is blamed on the page asked for', async ({ page: p }) => {
+    const html = page(`<button>Same controls</button>`);
+    await p.route('**/q*', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    await p.route('**/nope', (r) => r.fulfill({ status: 404, contentType: 'text/html', body: html }));
+    const obs = await observe(p, looks, { scenario: 'selftest', test: 'query', axe: false });
+    await p.goto('http://127.0.0.1:9/q?menu=closed');
+    await p.waitForTimeout(500);
+    await obs.snap();
+    await p.goto('http://127.0.0.1:9/q?menu=open&token=s3cret');
+    await p.waitForTimeout(500);
+    await obs.snap();
+    await p.goto('http://127.0.0.1:9/nope');
+    await p.waitForTimeout(300);
+    await obs.done();
+    expect(obs.states()).toBe(3);
+    const http = mine('query').filter((f) => f.kind === 'http-error');
+    expect(http.map((f) => f.url)).toEqual(['/nope']);
+    expect(JSON.stringify(mine('query'))).not.toContain('s3cret');
+  });
+
+  test('screens that last only a moment are still checked, as the person saw them before acting', async ({ page: p }) => {
+    const html = page(`
+      <div id="s1"><h2>Cart</h2><button id="go1">Next</button></div>
+      <div id="s2" hidden><h2>Address</h2><button id="go2">Next</button><span class="a2">Overlapping words</span><span class="b2">Overlapping words</span></div>
+      <div id="s3" hidden><h1>Done</h1></div>
+      <script>
+        go1.onclick = () => { s1.hidden = true; s2.hidden = false; };
+        go2.onclick = () => { s2.hidden = true; s3.hidden = false; };
+      </script>`, `.a2, .b2 { position: absolute; top: 120px; left: 20px; } .b2 { left: 24px; }`);
+    await p.route('**/fast', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const obs = await observe(p, looks, { scenario: 'selftest', test: 'fast', axe: false });
+    await p.goto('http://127.0.0.1:9/fast');
+    await p.waitForTimeout(100);
+    await p.click('#go1');
+    await p.waitForTimeout(80);
+    await p.click('#go2');
+    await p.waitForTimeout(500);
+    await obs.done();
+    expect(obs.states()).toBeGreaterThanOrEqual(3);
+    expect(mine('fast').filter((f) => f.kind === 'text-overlap')).toHaveLength(1);
+  });
+
+  test('a pass mark that appears later on the same screen is checked', async ({ page: p }) => {
+    test.skip(!pass, 'this eye has no pass colour');
+    const html = page(`<div data-scope="p/late"><button>Save</button> <span id="st">Saving…</span></div>
+      <script>setTimeout(() => { st.textContent = 'DRC saved'; st.style.color = '${pass}'; }, 700);</script>`);
+    await p.route('**/late', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const truth = async (): Promise<Truth> => ({ 'p/late': { drc: { verdict: 'fail', stale: false, title: 'DRC' } } });
+    const obs = await observe(p, looks, { scenario: 'selftest', test: 'late', truth, axe: false });
+    await p.goto('http://127.0.0.1:9/late');
+    await p.waitForTimeout(1400);
+    await obs.done();
+    // Under load the late screen can be checked twice (the merge makes it one problem): at least one sighting.
+    expect(mine('late').filter((f) => f.kind === 'pass-not-backed' && f.message.includes('DRC saved')).length).toBeGreaterThanOrEqual(1);
+  });
+
+  test('claims in words are checked against the page\'s own API: success words, counts, and "updated just now" after a failed refresh', async ({ page: p }) => {
+    const words: Looks = { ...eye, evidence: { pass, scopeAttr: 'data-scope' } };
+    const body = (ok: boolean) => JSON.stringify({ services: [{ id: 'billing', title: 'Billing', status: ok ? 'up' : 'down' }, { id: 'search', title: 'Search', status: 'up' }, { id: 'auth', title: 'Auth', status: 'up' }] });
+    const screen = (api: string, n: number) => page(`<div id="a">Loading</div><script>
+      fetch('${api}').then((r) => r.json()).then(() => { a.innerHTML = '<h1>Status</h1><p id="ok">All systems operational</p><p id="n">${n} of 3 healthy</p><p id="fresh">Updated just now</p>'; });
+      </script>`);
+    let calls = 0;
+    await p.route('**/api/claims', (r) => (calls++ === 0 ? r.fulfill({ contentType: 'application/json', body: body(false) }) : r.fulfill({ status: 503, body: 'down' })));
+    await p.context().route('**/api/claims-ok', (r) => r.fulfill({ contentType: 'application/json', body: body(true) }));
+    await p.route('http://127.0.0.1:9/claims', (r) => r.fulfill({ contentType: 'text/html', body: screen('/api/claims', 3) }));
+    await p.context().route('http://127.0.0.1:9/claims-ok', (r) => r.fulfill({ contentType: 'text/html', body: screen('/api/claims-ok', 3) }));
+    const lie = await observe(p, words, { scenario: 'selftest', test: 'claims', axe: false });
+    await p.goto('http://127.0.0.1:9/claims');
+    await expect(p.locator('#fresh')).toBeVisible();
+    await lie.snap();
+    // The page refreshes, the refresh fails, and the screen still says "just now".
+    await p.evaluate(() => fetch('/api/claims').catch(() => undefined));
+    await p.waitForTimeout(200);
+    await lie.snap(true);
+    await lie.done();
+    const got = mine('claims');
+    expect(got.filter((f) => f.kind === 'pass-not-backed' && f.message.includes('All systems operational') && f.message.includes('Billing')).length).toBeGreaterThanOrEqual(1);
+    expect(got.filter((f) => f.kind === 'count-mismatch').map((f) => f.message)).toContainEqual(expect.stringMatching(/3 of 3 healthy.*has 2/));
+    expect(got.filter((f) => f.kind === 'stale-claim').map((f) => f.message)).toEqual([expect.stringMatching(/Updated just now.*\/api\/claims failed/)]);
+    expect(got.filter((f) => f.kind === 'facts-read').map((f) => f.message)).toContainEqual(expect.stringMatching(/3 facts from \/api\/claims: Billing fail, Search pass, Auth pass/));
+    // Guessed facts are medium until the app confirms how to read them.
+    expect(got.filter((f) => /pass-not-backed|count-mismatch|stale-claim/.test(f.kind) && f.severity === 'high')).toEqual([]);
+
+    const p2 = await p.context().newPage();
+    const fine = await observe(p2, words, { scenario: 'selftest', test: 'claims-ok', axe: false });
+    await p2.goto('http://127.0.0.1:9/claims-ok');
+    await expect(p2.locator('#fresh')).toBeVisible();
+    await fine.done();
+    expect(mine('claims-ok').filter((f) => f.severity !== 'info')).toEqual([]);
+  });
+
+  test('a menu that opens under a sticky header is covered; a modal that blocks nothing is a leak; ignored canvases are not scanned', async ({ page: p }) => {
+    const html = page(`
+      <header style="position:sticky;top:0;height:60px;z-index:20;background:${c.surface}">Header</header>
+      <div role="menu" style="position:absolute;top:30px;left:20px;z-index:5;background:${c.line};padding:8px"><button role="menuitem">Hidden item</button></div>
+      <div style="height:200px"></div>
+      <button id="behind">Behind</button>
+      <div role="dialog" aria-modal="true" aria-label="Leaky" style="position:absolute;top:240px;left:200px;width:200px;height:80px;background:${c.surface}">Dialog</div>
+      <canvas id="chart" width="200" height="100" style="position:absolute;top:400px;left:20px"></canvas>
+      <script>const g = chart.getContext('2d'); g.fillStyle = '${planted.hex}'; g.fillRect(0, 0, 200, 100);</script>`);
+    await p.route('**/layers2', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const obs = await observe(p, { ...looks, ignore: ['#chart'] }, { scenario: 'selftest', test: 'layers2', axe: false });
+    await p.goto('http://127.0.0.1:9/layers2');
+    await p.waitForTimeout(600);
+    await obs.done();
+    const got = mine('layers2');
+    expect(got.filter((f) => f.kind === 'covered').map((f) => `${f.selector} by ${f.message}`)).toEqual([expect.stringMatching(/menuitem.*header/)]);
+    expect(got.filter((f) => f.kind === 'modal-leak').map((f) => f.message)).toEqual([expect.stringContaining('Leaky')]);
+    expect(got.filter((f) => f.selector?.startsWith('pixels:'))).toEqual([]);
+  });
+
+  test('a control scrolled under a sticky header is not covered (scrolling, not a bug); the same header over a menu is', async ({ page: p }) => {
+    const html = page(`
+      <header style="position:sticky;top:0;height:60px;z-index:20;background:${c.surface}">Header</header>
+      <div style="height:300px"></div><button id="scrolled">Scrolled under</button><div style="height:1500px"></div>`);
+    await p.route('**/scrolled', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const obs = await observe(p, looks, { scenario: 'selftest', test: 'scrolled', axe: false });
+    await p.goto('http://127.0.0.1:9/scrolled');
+    await p.evaluate(() => { const b = document.getElementById('scrolled')!; window.scrollTo(0, b.offsetTop - 20); });
+    await p.waitForTimeout(600);
+    await obs.snap(true);
+    await obs.done();
+    expect(mine('scrolled').filter((f) => f.kind === 'covered')).toEqual([]);
+  });
+
+  test('the monkey names fields by their labels, picks real options, reports clicks something else takes, and drags', async ({ page: p }) => {
+    const html = page(`
+      <label for="pc">Postal code</label> <input id="pc">
+      <label>Country <select><option>Andorra</option><option>Belgium</option><option>Chile</option></select></label>
+      <button id="under" style="position:absolute;top:200px;left:20px">Continue to payment</button>
+      <div id="sheet" style="position:absolute;top:190px;left:0;width:300px;height:60px;background:${c.surface}"></div>
+      <div draggable="true" role="button" id="card" style="position:absolute;top:300px;left:20px;padding:6px;background:${c.line}">Card</div>
+      <div role="button" tabindex="0" id="col" style="position:absolute;top:300px;left:200px;padding:6px;background:${c.line}">Done column</div>
+      <button id="del">Delete everything</button>`);
+    await p.route('**/monkey', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    await p.goto('http://127.0.0.1:9/monkey');
+    const log = await monkey(p, 'http://127.0.0.1:9', 7, 25, { base: { scenario: 'selftest', test: 'monkey' } });
+    const text = log.join('\n');
+    expect(text).toContain('into Postal code');
+    expect(text).toMatch(/select (Belgium|Chile|Andorra) in Country/);
+    expect(text).not.toContain('AndorraBelgium');
+    expect(text).toMatch(/drag .+ onto /);
+    expect(text).not.toContain('Delete everything');
+    expect(mine('monkey').filter((f) => f.kind === 'covered' && f.source === 'monkey').map((f) => f.message)).toEqual([expect.stringContaining('Continue to payment')]);
+  });
+
+  test('the monkey presses what it has not pressed before, so a wizard behind six steps is reached past buttons that are always there', async ({ page: p }) => {
+    // Six "Next" steps, each replacing the last; six buttons that are on every step and change nothing.
+    const html = page(`${['Help', 'Remove', 'Print', 'Share', 'Copy link', 'Feedback'].map((x) => `<button>${x}</button>`).join(' ')} <div id="w"></div><script>
+      let n = 0; const draw = () => { w.innerHTML = n < 6 ? '<button id="next">Next ' + n + '</button>' : '<h1 id="end">Done</h1>'; if (n < 6) next.onclick = () => { n++; draw(); }; }; draw();
+      </script>`);
+    await p.route('**/wizard', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    let reached = 0;
+    for (const seed of [1, 2, 3]) {
+      await p.goto('http://127.0.0.1:9/wizard');
+      const log = await monkey(p, 'http://127.0.0.1:9', seed, 25, {});
+      if (log.includes('click Next 5')) reached++;
+    }
+    expect(reached).toBe(3);
+  });
+
+  test('an icon over its parent\'s text and a title under a badge overlap; text wholly under an opaque panel, and a control under the app\'s own layer, do not', async ({ page: p }) => {
+    const html = page(`
+      <div id="callout" style="position:relative;width:300px">Check your settings before you continue with the setup<span class="icon" style="position:absolute;left:4px;top:0">Warning</span></div>
+      <p style="width:300px">A long paragraph that wraps onto a second line with <b>bold words</b> inside it, which is normal flow and fine.</p>
+      <nav style="position:absolute;top:200px;left:0;width:200px">Sidebar link one</nav>
+      <div style="position:absolute;top:190px;left:0;width:260px;height:60px;background:${c.surface}">Menu panel text</div>
+      <div style="position:absolute;top:280px;left:0;width:170px;white-space:nowrap"><span>A very long card title running on</span><span style="position:absolute;right:0;top:0;background:${c.line}">P3</span></div>
+      <header style="position:fixed;z-index:10;top:600px;left:400px;width:300px;height:30px;background:${c.surface}">Site name</header>
+      <p style="position:absolute;top:590px;left:400px;width:280px;margin:0">Paragraph text scrolled partly under the fixed bar</p>
+      <button style="position:absolute;top:340px;left:10px">Under panel</button><div data-eye-layer style="position:absolute;top:330px;left:0;width:200px;height:50px;background:${c.surface}">Open panel</div>`);
+    await p.route('**/overlap2', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const obs = await observe(p, looks, { scenario: 'selftest', test: 'overlap2', axe: false });
+    await p.goto('http://127.0.0.1:9/overlap2');
+    await p.waitForTimeout(600);
+    await obs.done();
+    expect(mine('overlap2').filter((f) => f.kind === 'text-overlap').map((f) => f.message).sort()).toEqual([expect.stringContaining('P3'), expect.stringContaining('Warning')]);
+    expect(mine('overlap2').filter((f) => f.kind === 'covered')).toEqual([]);
+  });
+
+  test('a screen is not checked before the eye\'s ready says the app is drawn', async ({ page: p }) => {
+    const html = page(`<main><span class="ld">Loading data</span><span class="ld2">Loading data</span></main>
+      <script>setTimeout(() => { document.querySelector('main').innerHTML = '<h1>Board</h1>'; document.querySelector('main').dataset.ready = 'true'; }, 900);</script>`,
+      `.ld, .ld2 { position: absolute; top: 40px; left: 20px; } .ld2 { left: 24px; }`);
+    await p.route('**/ready', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const obs = await observe(p, { ...looks, ready: (pg) => pg.locator('main[data-ready=true]').waitFor({ state: 'attached' }) }, { scenario: 'selftest', test: 'ready', axe: false });
+    await p.goto('http://127.0.0.1:9/ready');
+    await p.waitForTimeout(1500);
+    await obs.done();
+    expect(mine('ready').filter((f) => f.kind === 'text-overlap')).toEqual([]);
   });
 
   test('a menu painted above a later dialog is not covered by it; a menu really under one is', async ({ page: p }) => {

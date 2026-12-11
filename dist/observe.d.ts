@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { type App, type Eye, type Truth } from './config.js';
+import { type Finding } from './findings.js';
 import { type InPageOptions } from './inpage.js';
 export type ObserveOptions = {
     scenario: string;
@@ -16,9 +17,11 @@ export type ObserveOptions = {
     expected?: RegExp[];
     /** What the app's API says, read at capture time: every pass mark must match it. */
     truth?: () => Promise<Truth>;
+    /** Hand findings here instead of recording them in the run (replays check for one problem without adding to the report). */
+    sink?: (f: Finding) => void;
 };
 /** The parts of an eye the observer needs: a whole eye works, and so does a bare theme. */
-export type Looks = Pick<Eye, 'theme'> & Partial<Pick<Eye, 'evidence' | 'ignore' | 'tipAttrs' | 'axe' | 'secrets'>>;
+export type Looks = Pick<Eye, 'theme'> & Partial<Pick<Eye, 'evidence' | 'ignore' | 'tipAttrs' | 'axe' | 'secrets' | 'ready' | 'layers'>>;
 export declare function inPageOptions(looks: Looks): InPageOptions;
 /**
  * Watch a page for its whole life: every time it settles in a state not seen before, screenshot it and check

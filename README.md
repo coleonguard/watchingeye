@@ -15,22 +15,44 @@ It combines:
 
 ## What every screen is checked for
 
-The observer screenshots and checks each page whenever it goes quiet in a state it hasn't seen before. It doesn't matter who is driving.
+The observer checks each screen it hasn't seen before. It doesn't matter who is driving. A screen is checked when the page goes quiet (no DOM change for 350 ms), and also the moment someone acts on it (a press, a key, a navigation), so a screen that lasts less than that is still checked, as it was when they acted.
+
+A screen is its path, its query string (secrets left out) and a `#/` route, plus the controls, open layers and headings showing and their words (digits ignored), and the pass marks showing. So `/docs?menu=open` is its own screen, step "Cart" and step "Address" are two screens, and "Saving…" turning into a green "Saved" is checked again.
 
 | Rule | Finding |
 |---|---|
-| A control with something else on top of it; a tip over an open menu | `covered` |
+| A control with something else on top of it; a tip over an open menu; an open menu under the page's own header. A control is reported only if it is still covered 300 ms later | `covered` |
+| A dialog with `aria-modal` while the page around it still takes clicks | `modal-leak` |
 | Text cut off with no ellipsis; cut with an ellipsis and no hover tip | `clipped`, `truncated` |
 | Words drawn over other words | `text-overlap` |
 | Controls outside the window; the page scrolling sideways | `offscreen`, `sideways-scroll` |
-| A colour outside the theme, in the DOM and in canvas pixels | `off-palette`, `forbidden-colour` |
-| A pass mark the app's API doesn't back: read just before and just after the screenshot | `pass-not-backed` |
-| A pass mark where nothing has evidence yet, or while the app can't be reached | `pass-without-evidence` |
+| A colour outside the theme, in the DOM and in screenshot pixels (canvases included, `ignore` regions left out). Greys are free: low saturation or low chroma, so tinted near-blacks and near-whites count as grey | `off-palette`, `forbidden-colour` |
+| A pass mark the app's API contradicts (read just before and just after the screenshot), or shown while the app can't be reached | `pass-not-backed` |
+| A pass mark in a scenario marked `noPass` (nothing has evidence yet) | `pass-without-evidence` |
+| A pass mark no check backs: its scope is unknown to the API, or none of the scope's checks is named near it | `pass-unmatched` |
+| Your `truth` function threw (a bug in the eye, not the app being down) | `truth-error` |
+| Words that claim success in any colour ("All systems operational", "Saved") while the facts they speak for are not all passing and fresh | `pass-not-backed` |
+| A count on screen ("7 of 8 healthy", "2 failing") that the facts behind it disagree with | `count-mismatch` |
+| "Updated just now" / "3 min ago" while the page's last data request failed, or its newest data is older than that | `stale-claim` |
+| What the eye learned from the page's own API responses, so a wrong guess is visible | `facts-read` (info) |
 | Broken images, console errors, page errors, failed requests, HTTP errors | `broken-image`, `console-error`, … |
 | WCAG A/AA through 2.2, plus one top-level heading per page | `axe:*` |
 | Tab stops off screen, or with no visible focus mark | `focus-hidden`, `focus-unmarked` |
 | A page that stops answering while being checked | `page-unresponsive` |
 | A screen that changed since its accepted baseline | `visual-change` |
+
+### How a pass mark is matched to the app's truth
+
+`evidence.truth(app)` returns `{ [scope]: { [checkId]: { verdict: 'pass' | 'fail' | 'unknown', stale: boolean, title: string } } }`. A mark is anything drawn in `evidence.pass` (text, background or a thick left border). Its scope is the nearest `scopeAttr` around it, else `evidence.scopeOf(url)`. Its context is the nearest tip (`tipAttrs[0]`), else the text of the control or row around it. The mark speaks for the checks whose id or `title` appears in that context as a whole word; if the scope has exactly one check, for that one. It is a lie if a check it speaks for is not `pass`, or is `stale`, in both readings. So in a table of services, put the service's check title in the row (or a tip) and its id in `scopeAttr`.
+
+### Claims and facts
+
+A screen makes claims: pass marks, success words, counts and "updated" times. They are checked against facts, from two places:
+
+- **The page's own API responses**, read without any code from you. The eye reads JSON the page fetches and keeps objects with an identity (`id`, `name`, `key`, `slug`, `title`, or the key they sit under) and a verdict (`status`, `state`, `health`, `result`, `ok`, …, mapped to pass, fail or unknown). Each response it learns from is listed in the report as `facts-read`. When a later request to the same path fails, what it had said becomes unknown: that is how "the API stopped and the screen still says healthy" is caught. Guessed facts make a finding **medium**. Give `evidence.facts: (path, json) => facts` to read them exactly (or set `trustNetwork`), and they make it **high**. `facts: false` turns this off.
+- **`evidence.truth(app)`**, as below. Where it has the claim's scope, it wins.
+
+A claim speaks for the facts named near it (as for pass marks, below). With none named, words about the whole page ("all", "operational", "healthy") speak for every fact, and words about one action ("Saved") for none. A count is compared only with a set of facts of the same size, from one response or one scope. Set `evidence.passWords` to replace the success words, and `evidence.maxAge_ms` to make old facts stale.
 
 The self-test plants one bug per rule on a page drawn in your theme. Every rule must catch its bug, or a quiet sweep means nothing. It runs first, in every sweep.
 
@@ -46,16 +68,14 @@ Then describe your app in one file. Everything app-specific lives there, and the
 
 ```ts
 // eye.config.ts
-import { defineEye } from 'watchingeye';
+import { defineEye, startProcess } from 'watchingeye';
 
 export default defineEye({
   name: 'My app',
   // A fresh copy of the app for one scenario: a real server on its own data, never a mock.
-  async start(port, scenario) {
-    const server = await startMyServer({ port, seed: scenario.name });
-    return { url: `http://127.0.0.1:${port}`, pid: server.pid, open: (p = '/') => `http://127.0.0.1:${port}${p}`,
-      kill: () => server.stop(), close: () => server.stopAndClean() };
-  },
+  // startProcess waits until the URL answers, fails with the output if it doesn't, and stops it on close.
+  start: (port, scenario) => startProcess({ command: process.execPath, args: ['server.mjs', '--port', String(port)], port, env: { SEED: scenario.name } }),
+  // Or by hand: return { url, pid?, open?(path), kill?(), close() }.
   // States to look at, set up through the app's own API. Each returns the paths worth visiting.
   scenarios: [
     { name: 'empty', about: 'A new account', noPass: true, setup: async () => ['/'] },
@@ -66,7 +86,8 @@ export default defineEye({
   // Optional: what counts as "passing" on screen, and where the truth lives.
   evidence: { pass: '#7ACB98', scopeAttr: 'data-project', truth: async (app) => fetchStatus(app) },
   ready: (page) => page.locator('main[data-ready]').waitFor(),
-  monkey: { avoid: /delete|export|pay/i },
+  // Replaces the default avoid list (whole words: delete, export, place order, pay, …); words replaces DEFAULT_WORDS.
+  monkey: { avoid: /\b(delete|export|pay now)\b/i, steps: 80, seeds: [1, 2, 3] },
 });
 ```
 
@@ -110,14 +131,28 @@ import eye from './eye.config';
 export const { test, expect } = watchFixture(eye);
 ```
 
-Outside a sweep it is plain Playwright.
+A spec can run in one of the eye's scenarios. It then gets the app started for it, the scenario's truth checks and expected errors, and the page closes before the app stops:
+
+```ts
+import { test, expect } from './fixture';
+test.use({ scenario: 'save-fails' });
+test('a failed save never shows Saved', async ({ page, open, snap }) => {
+  await page.goto(open('/b/1'));          // open(path) is the scenario's first path by default, logged in
+  await page.getByRole('button', { name: 'Save' }).click();
+  await snap();                            // check the screen now, without waiting for it to go quiet
+});
+```
+
+Outside a sweep it is plain Playwright (a named scenario still starts the app). Flows time out after 60 s (`flows.timeout`).
 
 ### Output
 
-The output goes to `out`. Each run replaces the last one.
+The output goes to `out`. Each run starts from an empty `run/` (emptied in the global setup, whatever reporters you use), and `run/run.json` holds its id.
 
-- `run/report.md`: every problem, worst first, with the tools that saw it and its screenshot;
-- `run/findings.json`: the same as data;
+- `run/report.md`: every problem, worst first, with the scenarios and widths it showed in, the tools that saw it, how many elements like it, its screenshot, and a **Not run** list of skipped tests with their reasons. One problem is one kind on one kind of element (selectors compared without attribute values), however many screens, scenarios or widths showed it;
+- `run/findings.json`: the same as data. Each problem has an `id` that stays the same across runs: its kind and the shape of its element (or its message without ids and numbers), whatever scenario, width or page showed it;
+- `run/diff.json`, and a **Since the last run** section: what is new, fixed, back again, still there, flaky (came and went three times in five runs), and not checked. A problem counts as fixed only if this run reached a page it was on. The last 20 runs are kept in `history/`;
+- `run/repro/`: for problems the monkey found, the fewest steps that still show them (found by replaying subsets in a fresh app) as a Playwright spec, `<id>.spec.ts`, that fails while the problem is there. Run them with `npx playwright test -c <out>/run/repro`, and copy the ones you want into your tests. The spec imports your eye from the file that called `defineEye` (set `WATCHINGEYE_EYE` if that is wrong). `monkey.shrink` sets the budget (default 2 problems, 20 replays, 90 s each), and `WATCHINGEYE_NO_SHRINK=1` skips it;
 - `run/shots/`: one screenshot per state;
 - `run/monkey/`: each monkey run's steps, written as it goes;
 - `sheets/sheet-N.png`: contact sheets, screens with problems first, with boxes drawn on them;
@@ -133,6 +168,8 @@ The output goes to `out`. Each run replaces the last one.
 | `WATCHINGEYE_WORKERS=3` | Parallel workers |
 | `WATCHINGEYE_KEEP=1` | Add to the last run instead of replacing it |
 | `WATCHINGEYE_UPDATE=1` | Accept the current screens as baselines |
+| `WATCHINGEYE_NO_SHRINK=1` | Don't shrink and replay what the monkey finds |
+| `WATCHINGEYE_EYE=path` | The eye's file, for replay specs |
 
 ## Review
 
@@ -170,7 +207,10 @@ pnpm install
 pnpm test        # unit tests
 pnpm typecheck
 pnpm example     # build, then self-test and sweep the example app in example/; it must find its one planted bug
+pnpm demos       # sweep the four demo apps in demos/; each must find exactly its planted bugs
 ```
+
+[demos/](demos/README.md) holds four small apps with planted bugs (a status dashboard, a checkout wizard, a docs site in three languages, a kanban board). Each was built by an agent using only this README, logging every snag in its `FRICTION.md`; those logs drove the library's fixes.
 
 `dist/` is committed so that a git dependency works without a build step. CI checks that it matches `src/`.
 

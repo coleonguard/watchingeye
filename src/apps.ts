@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -47,4 +47,45 @@ export function stopStrays() {
     if (commandOf(pid) === cmd) { try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ } }
   }
   rmSync(file, { force: true });
+}
+
+export type StartProcessOptions = {
+  /** The program, e.g. process.execPath for node, or 'npm'. */
+  command: string;
+  args?: string[];
+  /** The port the app will listen on (pass the one start() was given). */
+  port: number;
+  /** Path that answers once the app is ready (default '/'): any HTTP status counts as answering. */
+  ready?: string;
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  /** How long to wait for the app to answer (default 30 s). */
+  timeout_ms?: number;
+};
+
+/**
+ * Start an app as a child process for `Eye.start`: waits until http://127.0.0.1:<port><ready> answers, fails
+ * with the process's output if it exits first or never answers, and returns an App whose `kill` and `close`
+ * stop it. A scenario's `after` can call `app.kill()` to take the server away mid-test.
+ */
+export async function startProcess(o: StartProcessOptions): Promise<App> {
+  const url = `http://127.0.0.1:${o.port}`;
+  const p = spawn(o.command, o.args ?? [], { cwd: o.cwd, env: { ...process.env, PORT: String(o.port), ...o.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  const keep = (d: Buffer) => { output = (output + String(d)).slice(-4000); };
+  p.stdout!.on('data', keep);
+  p.stderr!.on('data', keep);
+  const exited = new Promise<number | null>((ok) => p.on('exit', (c) => ok(c)));
+  const stop = async () => { if (p.exitCode === null && p.signalCode === null) { p.kill('SIGTERM'); await Promise.race([exited, new Promise((r) => setTimeout(r, 3000))]); if (p.exitCode === null && p.signalCode === null) p.kill('SIGKILL'); } };
+  const limit = o.timeout_ms ?? 30_000;
+  const t0 = Date.now();
+  let gone: number | null | undefined;
+  void exited.then((c) => { gone = c; });
+  for (;;) {
+    if (gone !== undefined) throw new Error(`${o.command} exited with code ${gone} before ${url} answered:\n${output.trim()}`);
+    try { await fetch(url + (o.ready ?? '/'), { signal: AbortSignal.timeout(2000) }); break; } catch { /* not yet */ }
+    if (Date.now() - t0 > limit) { await stop(); throw new Error(`${url}${o.ready ?? '/'} not answering after ${limit / 1000} s:\n${output.trim()}`); }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return { url, pid: p.pid, kill: stop, close: stop };
 }

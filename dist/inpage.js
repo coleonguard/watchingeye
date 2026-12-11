@@ -9,8 +9,9 @@ export function installEye(o) {
         return;
     w.__eyeInstalled = true;
     const IGNORE = ['canvas', '[data-eye-ignore]', o.ignore].filter(Boolean).join(', ');
+    const CLAIM = o.claimWords ? new RegExp(`${o.claimWords}|\\b\\d+\\s*(of|/)\\s*\\d+\\s+\\w+|\\b\\d+\\s+(\\w+\\s+)?(failing|passing|healthy|down|failed|passed)\\b|\\bago\\b|\\bjust now\\b`, 'i') : null;
     const INTERACTIVE = 'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=menuitem], [role=tab], [role=link], [role=checkbox], [role=switch], [role=option], [tabindex]:not([tabindex="-1"])';
-    const LAYER = '[role=menu], [role=listbox], [role=dialog], [role=tooltip], [role=alertdialog], [popover]';
+    const LAYER = ['[role=menu], [role=listbox], [role=dialog], [role=tooltip], [role=alertdialog], [popover]', '[data-eye-layer]', o.layers].filter(Boolean).join(', ');
     const LABELS = ['aria-label', ...(o.scopeAttr ? [o.scopeAttr] : []), ...o.tipAttrs.filter((a) => a !== 'aria-label' && a !== 'title')];
     const TIP_SEL = o.tipAttrs.map((a) => `[${a}]`).join(', ');
     const box = (r) => ({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) });
@@ -72,13 +73,30 @@ export function installEye(o) {
             if (!shown(el))
                 continue;
             const cls = [...el.classList].slice(0, 2).join('.');
-            bits.add(`${el.tagName}.${el.getAttribute('role') ?? ''}.${cls}.${el.getAttribute('aria-expanded') ?? ''}.${el.getAttribute('aria-selected') ?? ''}.${el.getAttribute('data-state') ?? ''}`);
+            // Headings name a screen ("Cart", "Address"): their words count, digits do not (counters, times).
+            const name = /^H[1-3]$/.test(el.tagName) ? (el.textContent ?? '').replace(/\d+/g, '#').trim().slice(0, 40) : '';
+            bits.add(`${el.tagName}.${el.getAttribute('role') ?? ''}.${cls}.${el.getAttribute('aria-expanded') ?? ''}.${el.getAttribute('aria-selected') ?? ''}.${el.getAttribute('data-state') ?? ''}.${name}`);
         }
-        const s = location.pathname + '|' + [...bits].sort().join(',');
+        // Pass marks are part of the screen: "Saving…" turning into a green "Saved" is a new screen to check.
+        if (o.pass)
+            for (const el of document.querySelectorAll('body *')) {
+                if (el.closest(IGNORE) || !shown(el))
+                    continue;
+                const st = getComputedStyle(el);
+                if ((ownText(el) && isPass(st.color)) || isPass(st.backgroundColor))
+                    bits.add(`pass:${ownText(el).slice(0, 30)}`);
+            }
+        // The place: path, query (sorted, secrets left out) and a hash route (#/… or #!…), so ?menu=open is its own screen.
+        const q = new URLSearchParams(location.search);
+        for (const k of o.secrets)
+            q.delete(k);
+        q.sort();
+        const place = location.pathname + (q.size ? `?${q}` : '') + (/^#[/!]/.test(location.hash) ? location.hash : '');
+        const s = place + '|' + [...bits].sort().join(',');
         let h = 0;
         for (let i = 0; i < s.length; i++)
             h = (h * 31 + s.charCodeAt(i)) | 0;
-        return `${location.pathname}#${(h >>> 0).toString(36)}`;
+        return `${place}#${(h >>> 0).toString(36)}`;
     }
     const rgb = (s) => { const m = /rgba?\(([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)(?:[ ,/]+([\d.]+))?/.exec(s); return m ? { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] } : null; };
     const isPass = (s) => { const c = rgb(s); return !!o.pass && !!c && c.a > 0.3 && Math.abs(c.r - o.pass.r) + Math.abs(c.g - o.pass.g) + Math.abs(c.b - o.pass.b) < 30; };
@@ -89,10 +107,26 @@ export function installEye(o) {
             return v;
     } return ''; };
     const hide = (u) => o.secrets.reduce((s, k) => s.replace(new RegExp(`([?&]${k}=)[^&]+`, 'g'), '$1…'), u);
+    // Page content scrolled under a fixed or sticky bar: that is scrolling, not something sitting on the control.
+    // On a page that has not been scrolled, the same bar over a control is a bug (a drawer over the header).
+    function scrolledUnder(el, hit) {
+        let bar = hit;
+        while (bar && bar !== document.body && !/fixed|sticky/.test(getComputedStyle(bar).position))
+            bar = bar.parentElement;
+        if (!bar || bar === document.body)
+            return false;
+        if (window.scrollY > 0)
+            return true;
+        for (let p = el.parentElement; p && p !== document.body; p = p.parentElement)
+            if (p.scrollTop > 0 && !p.contains(bar))
+                return true;
+        return false;
+    }
+    w.__eyeScrolledUnder = (x, y, sel) => { const el = document.querySelector(sel); const hit = document.elementFromPoint(x, y); return !!el && !!hit && scrolledUnder(el, hit); };
     function measure() {
         const all = [...document.querySelectorAll('body *')].filter((el) => !el.closest(IGNORE) && shown(el));
         const layers = [...document.querySelectorAll(LAYER)].filter(shown);
-        const seen = { signature: signature(), title: document.title, covered: [], clipped: [], offscreen: [], hscroll: 0, textOverlap: [], colors: [], pass: [], brokenImages: [] };
+        const seen = { signature: signature(), title: document.title, covered: [], clipped: [], offscreen: [], hscroll: 0, textOverlap: [], colors: [], pass: [], claims: [], brokenImages: [], modalLeaks: [], ignored: [] };
         // Controls something else sits on. A layer over another open layer is always wrong (a tip over a menu);
         // anything else covering a control is wrong unless it is an open layer the person asked for.
         for (const el of all.filter((e) => e.matches(INTERACTIVE))) {
@@ -116,15 +150,39 @@ export function installEye(o) {
                     }
                 }
             }
-            if (myLayer)
-                continue;
             const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            if (myLayer) {
+                // An open menu or dialog under the page's own furniture (a sticky header over a dropdown).
+                if (hit && !myLayer.contains(hit) && !hit.contains(el) && !hit.closest(LAYER) && !hit.closest(IGNORE))
+                    seen.covered.push({ selector: selectorOf(el), by: selectorOf(hit), box: box(r), inLayer: true });
+                continue;
+            }
             // An open layer (menu, dialog) or a full-window backdrop legitimately covers the page under it.
             const backdrop = (e) => { const b = e.getBoundingClientRect(); return b.width >= innerWidth - 2 && b.height >= innerHeight - 2; };
-            if (hit && hit !== el && !el.contains(hit) && !hit.contains(el) && !hit.closest(IGNORE) && !hit.closest(LAYER) && !backdrop(hit)) {
+            if (hit && hit !== el && !el.contains(hit) && !hit.contains(el) && !hit.closest(IGNORE) && !hit.closest(LAYER) && !backdrop(hit) && !scrolledUnder(el, hit)) {
                 seen.covered.push({ selector: selectorOf(el), by: selectorOf(hit), box: box(r), inLayer: false });
             }
         }
+        // aria-modal promises the page behind is out of reach: just outside the dialog, something must block clicks.
+        const fullWindow = (e) => { const b = e.getBoundingClientRect(); return b.width >= innerWidth - 2 && b.height >= innerHeight - 2; };
+        for (const d of layers.filter((l) => l.getAttribute('aria-modal') === 'true')) {
+            if (document.body.inert || d.matches?.(':modal'))
+                continue;
+            const b = d.getBoundingClientRect();
+            const around = [[b.left - 8, b.top + b.height / 2], [b.right + 8, b.top + b.height / 2], [b.left + b.width / 2, b.top - 8], [b.left + b.width / 2, b.bottom + 8]];
+            const leaks = around.some(([x, y]) => {
+                if (x < 0 || y < 0 || x > innerWidth || y > innerHeight)
+                    return false;
+                const h = document.elementFromPoint(x, y);
+                return !!h && h !== document.documentElement && h !== document.body && !d.contains(h) && !h.closest(LAYER) && !fullWindow(h) && !h.closest('[inert]');
+            });
+            if (leaks)
+                seen.modalLeaks.push({ selector: selectorOf(d), label: d.getAttribute('aria-label') ?? (d.textContent ?? '').trim().slice(0, 40), box: box(b) });
+        }
+        if (o.ignore || document.querySelector('[data-eye-ignore]'))
+            for (const el of document.querySelectorAll(['[data-eye-ignore]', o.ignore].filter(Boolean).join(', ')))
+                if (shown(el))
+                    seen.ignored.push(box(el.getBoundingClientRect()));
         for (const el of all) {
             const text = ownText(el);
             const st = getComputedStyle(el);
@@ -162,6 +220,16 @@ export function installEye(o) {
                 const scope = o.scopeAttr ? el.closest(`[${o.scopeAttr}]`)?.getAttribute(o.scopeAttr) ?? undefined : undefined;
                 seen.pass.push({ selector: selectorOf(el), text: (text || (el.textContent ?? '')).trim().slice(0, 60), box: box(r), scope, context: around.replace(/\s+/g, ' ').trim().slice(0, 120) });
             }
+            // Claims in words, whatever their colour: read from the element's whole text, so "<b>7</b> of 8 healthy" is one claim.
+            if (CLAIM && text && seen.claims.length < 50) {
+                const whole = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+                if (whole.length <= 100 && CLAIM.test(whole) && !greyed()) {
+                    const main = o.tipAttrs[0];
+                    const around = (main ? el.closest(`[${main}]`)?.getAttribute(main) : '') || el.closest('li, [role=row], section, article, header, [role=status]')?.textContent || el.parentElement?.textContent || '';
+                    const scope = o.scopeAttr ? el.closest(`[${o.scopeAttr}]`)?.getAttribute(o.scopeAttr) ?? undefined : undefined;
+                    seen.claims.push({ selector: selectorOf(el), text: whole, box: box(r), scope, context: around.replace(/\s+/g, ' ').trim().slice(0, 160) });
+                }
+            }
             if (el.tagName === 'IMG') {
                 const i = el;
                 if (i.complete && i.naturalWidth === 0)
@@ -197,7 +265,8 @@ export function installEye(o) {
             }
         }
         seen.colors = [...colors.values()];
-        // Words drawn on top of other words.
+        // Words drawn on top of other words, compared line by line (a wrapped paragraph's box covers its bold words,
+        // its lines do not), including a parent's own text against a child's.
         const runs = [];
         const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
         for (let n = walker.nextNode(); n && runs.length < 700; n = walker.nextNode()) {
@@ -209,41 +278,101 @@ export function installEye(o) {
                 continue; // mid-fade: a crossfade draws old and new on top of each other on purpose
             const range = document.createRange();
             range.selectNodeContents(n);
-            const r = clipBy(range.getBoundingClientRect(), el);
-            if (r.width > 1 && r.height > 1 && inView(r))
-                runs.push({ el, r, t });
+            const rs = [...range.getClientRects()].map((r) => clipBy(r, el)).filter((r) => r.width > 1 && r.height > 1 && inView(r));
+            if (rs.length)
+                runs.push({ el, rs, t });
         }
+        const alpha = (e) => rgb(getComputedStyle(e).backgroundColor)?.a ?? 0;
+        // Is the lower text hidden by an opaque box between it and what is drawn on top? Then it is covered, not overlapped.
+        // Text wholly under an opaque panel is hidden by it (an open menu over a sidebar), not overlapped. Text that
+        // runs partly under an opaque box (a title under a badge) is the bug this rule is for.
+        const within_ = (inner, outer) => inner.left >= outer.left - 1 && inner.right <= outer.right + 1 && inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1;
+        const hidden = (x, y, a, b) => {
+            const hit = document.elementFromPoint(x, y);
+            if (!hit)
+                return true;
+            const top = a.el.contains(hit) ? a : b.el.contains(hit) ? b : null;
+            const low = top === a ? b : a;
+            for (let e = hit; e && !e.contains(low.el); e = e.parentElement) {
+                if (alpha(e) > 0.9) {
+                    // Page content scrolls under a fixed or sticky bar: that is hiding, however much of a line it takes.
+                    if (/fixed|sticky/.test(getComputedStyle(e).position))
+                        return true;
+                    const box_ = e.getBoundingClientRect();
+                    if (low.rs.every((r) => within_(r, box_)))
+                        return true;
+                }
+            }
+            return top === null && !hit.contains(a.el) && !hit.contains(b.el);
+        };
+        const told = new Set();
         for (let i = 0; i < runs.length; i++)
             for (let j = i + 1; j < runs.length; j++) {
                 const a = runs[i], b = runs[j];
-                if (a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el))
-                    continue;
                 if (a.el.closest(LAYER) !== b.el.closest(LAYER))
                     continue; // an open menu or dialog is drawn over the page on purpose
-                const ix = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
-                const iy = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
-                if (ix > 2 && iy > 2 && ix * iy > 0.3 * Math.min(a.r.width * a.r.height, b.r.width * b.r.height)) {
-                    seen.textOverlap.push({ a: selectorOf(a.el), b: selectorOf(b.el), text: `"${a.t.slice(0, 30)}" / "${b.t.slice(0, 30)}"`, box: box(new DOMRect(Math.max(a.r.left, b.r.left), Math.max(a.r.top, b.r.top), ix, iy)) });
-                }
+                for (const ra of a.rs)
+                    for (const rb of b.rs) {
+                        const ix = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
+                        const iy = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
+                        if (!(ix > 2 && iy > 2 && ix * iy > 0.3 * Math.min(ra.width * ra.height, rb.width * rb.height)))
+                            continue;
+                        const cx = Math.max(ra.left, rb.left) + ix / 2, cy = Math.max(ra.top, rb.top) + iy / 2;
+                        if (hidden(cx, cy, a, b))
+                            continue;
+                        const key = `${i}|${j}`;
+                        if (told.has(key))
+                            continue;
+                        told.add(key);
+                        seen.textOverlap.push({ a: selectorOf(a.el), b: selectorOf(b.el), text: `"${a.t.slice(0, 30)}" / "${b.t.slice(0, 30)}"`, box: box(new DOMRect(Math.max(ra.left, rb.left), Math.max(ra.top, rb.top), ix, iy)) });
+                    }
             }
         return seen;
     }
     w.__eyeMeasure = measure;
+    w.__eyeSelectorOf = selectorOf;
     w.__eyeSignature = signature;
     // Tell the eye each time the page goes quiet: no DOM change for a moment (or too long without one).
-    let quiet, first = 0;
-    const fire = () => { first = 0; const f = w.__eyeSettled; if (typeof f === 'function') {
+    // Also measure the screen the moment the person acts on it (press, key, navigation), so a screen that lasts
+    // less than the quiet time is still checked, as it was when they acted.
+    let quiet, first = 0, dirty = false, last = '';
+    const fire = (why) => {
+        first = 0;
+        dirty = false;
+        clearTimeout(quiet);
+        const f = w.__eyeSettled;
+        if (typeof f !== 'function')
+            return;
         try {
-            f(signature());
+            const sig = signature();
+            if (why === 'act') {
+                if (sig === last)
+                    return;
+                last = sig;
+                f(sig, measure(), why);
+            }
+            else {
+                last = sig;
+                f(sig, undefined, why);
+            }
         }
         catch { /* page leaving */ }
-    } };
+    };
     const poke = () => {
         if (!first)
             first = Date.now();
+        dirty = true;
         clearTimeout(quiet);
-        quiet = window.setTimeout(fire, Date.now() - first > 2500 ? 0 : 350);
+        quiet = window.setTimeout(() => fire('quiet'), Date.now() - first > 2500 ? 0 : 350);
     };
+    const flush = () => { if (dirty)
+        fire('act'); };
+    for (const ev of ['pointerdown', 'keydown', 'pagehide'])
+        window.addEventListener(ev, flush, true);
+    for (const k of ['pushState', 'replaceState']) {
+        const orig = history[k].bind(history);
+        history[k] = (...a) => { flush(); return orig(...a); };
+    }
     const start = () => { new MutationObserver(poke).observe(document, { subtree: true, childList: true, attributes: true, characterData: true }); poke(); };
     if (document.readyState === 'loading')
         document.addEventListener('DOMContentLoaded', start);

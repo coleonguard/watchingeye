@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Kanban</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="top">
+    <a href="/" data-link class="brand">Kanban</a>
+    <label class="switch">Board
+      <select id="switcher"><option value="">Choose…</option></select>
+    </label>
+    <span id="saved" class="saved" hidden>✓ Saved</span>
+  </header>
+  <main id="main"></main>
+  <aside id="editor" class="drawer" hidden aria-labelledby="editor-h">
+    <h2 id="editor-h">Edit card</h2>
+    <form id="editor-form">
+      <label>Title <textarea id="editor-title" rows="3"></textarea></label>
+      <label>Points <select id="editor-points"><option>1</option><option>2</option><option>3</option><option>5</option><option>8</option></select></label>
+      <div class="row">
+        <button type="submit">Save card</button>
+        <button type="button" id="editor-delete" class="danger">Delete card</button>
+        <button type="button" id="editor-close">Close</button>
+      </div>
+    </form>
+  </aside>
+  <canvas id="burndown" width="220" height="110" aria-hidden="true"></canvas>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

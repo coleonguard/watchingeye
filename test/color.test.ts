@@ -45,3 +45,12 @@ describe('theme colour rules', () => {
     expect(() => palette({ ground: '#000', accents: { x: 'blurple' } })).toThrow(/x is not a colour/);
   });
 });
+
+describe('near-black and near-white neutrals', () => {
+  it('count as grey even when their HSL saturation is high', async () => {
+    const { palette, parseColor } = await import('../src/color.js');
+    const pal = palette({ ground: '#0B0D12', accents: { pass: '#3FB950' } });
+    for (const c of ['rgb(23,26,32)', '#E6EDF3', '#161B22', '#30363D']) expect(pal.classify(parseColor(c)!)).toBe('grey');
+    for (const c of ['#8B5CF6', '#58A6FF']) expect(pal.classify(parseColor(c)!)).toBeNull();
+  });
+});

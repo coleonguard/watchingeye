@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { type Eye } from './config.js';
 import { type Finding } from './findings.js';
+import type { Step } from './replay.js';
 /** Open a URL and wait until the app says it is drawn (the eye's `ready`), then for the network to calm. */
 export declare function openAndWait(page: Page, url: string, eye?: Pick<Eye, 'ready'>): Promise<void>;
 /**
@@ -10,10 +11,30 @@ export declare function openAndWait(page: Page, url: string, eye?: Pick<Eye, 're
 export declare function keyboardWalk(page: Page, base: Pick<Finding, 'scenario' | 'test'>, stops?: number): Promise<void>;
 /** A small seeded random generator, so a monkey run can be replayed. */
 export declare function rng(seed: number): () => number;
+/** Who took a click, from Playwright's error ("<div id=drawer> intercepts pointer events"), or null. */
+export declare function interceptedBy(e: unknown): string | null;
+/** The finding for a click something else took: the monkey's, and a replay's, so both have the same id. */
+export declare const coveredClick: (page: Page, selector: string, label: string, by: string) => {
+    at: number;
+    source: string;
+    kind: string;
+    severity: "medium";
+    url: string;
+    selector: string;
+    message: string;
+};
 export type MonkeyOptions = {
+    /** Replaces DEFAULT_AVOID. */
     avoid?: RegExp;
+    /** Replaces DEFAULT_WORDS. */
     words?: string[];
     onStep?: (line: string) => void;
+    /** Where findings the monkey makes itself (a click something else took) are filed. */
+    base?: Pick<Finding, 'scenario' | 'test'>;
+    /** Where to go back to when the screen stops changing for a while (default: where it started). */
+    home?: string;
+    /** Every action as data, with the time it was taken: what a finding is shrunk and replayed from. */
+    steps?: Step[];
 };
 /**
  * Drive the page at random for `steps` actions: clicks on what is on screen, typing into fields, Escape and

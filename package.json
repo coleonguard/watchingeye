@@ -36,7 +36,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "selftest": "pnpm build && playwright test -c example/playwright.config.ts --project selftest",
-    "example": "pnpm build && playwright test -c example/playwright.config.ts && node example/expect.mjs"
+    "example": "pnpm build && playwright test -c example/playwright.config.ts && node example/expect.mjs",
+    "demos": "pnpm build && node bin/demos.mjs"
   },
   "peerDependencies": {
     "@playwright/test": ">=1.50"

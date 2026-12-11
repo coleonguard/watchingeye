@@ -1,0 +1,80 @@
+# Demos
+
+Small apps with known, planted UI bugs, each swept by watchingeye the way a real project would use it. They do two jobs:
+
+- **Regression for the library.** Each demo's `expect.mjs` checks that the sweep reports every planted bug (recall) and nothing else above `low` (precision). CI runs them all.
+- **Finding weaknesses.** Each demo was first built by an agent using only the README and the published types, logging every snag in `FRICTION.md`. Those logs drove the fixes and extensions to the library.
+
+| Demo | What it is | Parts of watchingeye it exercises |
+|---|---|---|
+| `ops-dashboard` | Live service-status page polling an API | evidence/truth (`pass-not-backed`), stale data shown as unknown, `kill` scenarios, `scopeOf` |
+| `checkout-wizard` | Multi-step form with validation, dialogs, toasts and a cookie banner | monkey with text input, `covered` controls, focus and dialogs, axe, page errors |
+| `docs-site` | Responsive docs site with long German and Arabic (RTL) strings and a dark theme | clipping, text overlap, truncation, off-palette colours, several viewports |
+| `kanban-board` | Client-routed board with drag and drop, a canvas, and localStorage | `ignore` regions, `ready` hooks, SPA navigation, hand-written flows through `watchFixture` |
+
+## Layout of a demo
+
+```
+demos/<name>/
+  site/server.mjs         the app: plain Node http, no dependencies
+  eye.config.ts           defineEye(...) for the app
+  sweeps/eye.sweep.ts     sweep(eye)
+  flows/*.spec.ts         optional hand-written flows using watchFixture(eye)
+  playwright.config.ts    sweepConfig({ out: <demo>/.watchingeye, ... })
+  PLANTED.md              each planted bug: what it is, where, the finding expected
+  expect.mjs              asserts found == planted (by kind and scope), nothing unexpected above low
+  FRICTION.md             the builder's log: bugs, weaknesses, slow parts, missing features
+```
+
+Run one (after `pnpm build`):
+
+```bash
+npx playwright test -c demos/ops-dashboard/playwright.config.ts; node demos/ops-dashboard/expect.mjs
+```
+
+Run all: `pnpm demos`.
+
+## FRICTION.md format
+
+One entry per snag, newest last:
+
+```
+## <short title>
+- kind: bug | false-positive | false-negative | docs | api | slow | missing-feature
+- when: what I was trying to do
+- what happened: exact error or behaviour (paste it)
+- workaround: what I did instead, or "none"
+- cost: minutes lost / config lines it took
+- suggestion: what the library should do
+```
+
+## What the first round found
+
+Four agents built these demos in parallel against watchingeye 0.1.0 (commit d55d06b), knowing it only from the README and the types. Between them they planted 29 bugs and 13 expected misses. The library found 25 of the 29 on the first pass. The fixes that followed:
+
+| Weakness | Seen by | Now |
+|---|---|---|
+| Screens that last under ~0.5 s were never checked (a fast flow recorded only its last screen) | checkout, kanban | Each screen is also measured the moment someone acts on it (press, key, navigation) |
+| Wizard steps with the same controls, `?menu=open`, and "Saving…" → green "Saved" counted as one screen | checkout, docs, kanban | Heading words, the query string, `#/` routes and pass marks are part of a screen |
+| One bug became 6–22 findings (per scenario, per locale, per `data-tip` value) | all four | Merged by kind and element shape across scenarios and widths; the report lists where |
+| A crash in your own `truth()` was reported as "the app cannot be reached" | ops | `truth-error` with the message |
+| A pass mark no check backed was silently dropped | ops | `pass-unmatched`; a scope with one check needs no title |
+| Tinted near-blacks and near-whites were "blue" | ops, docs | Grey is judged by chroma as well as saturation (`theme.greyChroma`) |
+| Another reporter (`--reporter=list`) or `--list` left stale or empty results | ops, docs | The run folder is emptied in global setup; `--list` keeps the last report |
+| A menu under a sticky header was never "covered" | kanban | Checked against what is actually drawn at the control |
+| `aria-modal` hid everything under a dialog that blocked nothing | checkout | `modal-leak` |
+| `ignore` did not reach the canvas pixel scan | kanban | Ignored regions are masked out of the pixel scan |
+| An icon over its parent's own text was missed; text wholly under an opaque panel was "overlapping" | docs | Text compared line by line, parent text included; text wholly under an opaque box is hidden, not overlapped |
+| An app's own overlay (no role) made what it covers "covered" | docs | `layers: [...]` and `data-eye-layer` |
+| A screen was checked before `ready` | kanban | Quiet screens wait for `ready` |
+| HTTP errors were blamed on the previous page | docs | A failed page load is blamed on the page asked for |
+| The monkey started on the last path, never dragged, logged `type into INPUT`, glued `<select>` options together, and threw away clicks something else took | checkout, kanban, docs | First path; drags; labels; real options; a click another element takes is `covered`; goes back to the start when stuck |
+| The default `avoid` matched "pay" in "Continue to payment" | checkout | Whole words; README says `avoid` and `words` replace the defaults |
+| Seeds and scenarios ran one after another | checkout | `fullyParallel` |
+| Flows could not bind to a scenario or force a check, had a 10-minute timeout, and closed the app before the page | kanban, checkout | `test.use({ scenario })` gives `app`, `paths`, `open`, `snap`, truth and expected errors; 60 s timeout; page closes first |
+| Every app copied seven lines of spawn-and-wait | all four | `startProcess()` |
+| Skipped crawlers said why only in JSON output | all four | A **Not run** section in the report |
+| Undocumented: how a pass mark is matched to a check, what a screen is | all four | README sections for both |
+| No route discovery or broken links | docs | Opt-in `discover`, `broken-link` |
+
+Still open, logged in the FRICTION files: checks across actions (double submit, focus lost after a dialog, the same screen after a reload, item counts kept across a drag, listener and heap growth per navigation); claim rules (a "7 of 8 healthy" count that disagrees with the marks, success words in any colour); evidence from the page's own API responses; locale checks (raw message keys, untranslated strings); axe and contrast in hover and focus states; full-page contact sheets.

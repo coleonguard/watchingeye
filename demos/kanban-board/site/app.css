@@ -1,0 +1,50 @@
+:root { --ground: #111317; --panel: #191C21; --line: #2A2E35; --text: #E6E8EB; --muted: #9AA0A8; --pass: #5FBF86; --fail: #E06C5F; --info: #6EA8FE; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+a { color: var(--info); }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+button, select, textarea { font: inherit; color: var(--text); background: #20242A; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; min-height: 28px; }
+textarea { width: 100%; }
+
+.top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 20px; height: 56px; padding: 0 20px; background: #15171B; border-bottom: 1px solid var(--line); }
+.brand { color: var(--text); font-weight: 700; text-decoration: none; }
+.switch { color: var(--muted); display: flex; gap: 8px; align-items: center; }
+.saved { margin-left: auto; color: var(--pass); }
+.saved.saving { color: var(--muted); }
+
+main { padding: 16px 20px 140px; }
+body.drawer-open main { padding-right: 400px; }
+h1 { font-size: 20px; margin: 4px 0 14px; }
+.spinner { width: 28px; height: 28px; margin: 40px auto; border: 3px solid var(--line); border-top-color: var(--text); border-radius: 50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.error { color: var(--fail); }
+
+.boards { list-style: none; padding: 0; display: grid; gap: 8px; max-width: 480px; }
+.boards a { display: block; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; color: var(--text); text-decoration: none; }
+.boards .count { color: var(--muted); float: right; }
+
+.columns { display: flex; gap: 12px; align-items: flex-start; }
+.column { flex: 1 1 0; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+.col-head { position: relative; display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.col-head h2 { font-size: 14px; margin: 0; flex: 1; }
+.col-head .n { color: var(--muted); }
+.col-head input { flex: 1; }
+/* The menu opens upward, and sits below the sticky header in the stacking order. */
+.menu { position: absolute; right: 0; bottom: 100%; z-index: 5; display: grid; min-width: 160px; padding: 4px; background: #23272E; border: 1px solid var(--line); border-radius: 8px; }
+.menu button { text-align: left; border: 0; background: none; min-height: 32px; }
+.cards { display: grid; gap: 8px; min-height: 40px; }
+.card { position: relative; padding: 10px; background: #20242A; border: 1px solid var(--line); border-radius: 8px; cursor: grab; }
+.card .title { margin: 0; }
+.card .badges { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
+.badge { font-size: 12px; padding: 0 6px; border-radius: 10px; background: #2C3139; color: var(--muted); }
+.badge.label { color: var(--info); }
+.add { margin-top: 8px; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; }
+.add svg { width: 14px; height: 14px; stroke: var(--text); }
+
+.drawer { position: fixed; top: 56px; right: 0; bottom: 0; width: 380px; z-index: 15; padding: 16px; background: var(--panel); border-left: 1px solid var(--line); }
+.drawer[hidden] { display: none; }
+.drawer label { display: grid; gap: 4px; margin-bottom: 12px; color: var(--muted); }
+.drawer .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.danger { color: var(--fail); }
+
+#burndown { position: fixed; left: 16px; bottom: 16px; z-index: 10; background: #15171B; border: 1px solid var(--line); border-radius: 8px; }

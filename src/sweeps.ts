@@ -1,11 +1,12 @@
-import { test } from '@playwright/test';
+import { type Browser, type Page, test } from '@playwright/test';
 import { existsSync, appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { launch, openUrl } from './apps.js';
-import { DEFAULT_VIEWPORTS, picked, type App, type Eye, type Scenario } from './config.js';
+import { DEFAULT_VIEWPORTS, flag, picked, scrub, type App, type Eye, type Scenario } from './config.js';
 import { explorbotBin, qaAgentBin, runExplorbot, runQaAgent } from './crawlers.js';
 import { keyboardWalk, monkey, openAndWait } from './drive.js';
-import { record, runDir } from './findings.js';
+import { findings, record, runDir, stableId, type Finding } from './findings.js';
+import { ddmin, play, reproduce, specFor, type Step } from './replay.js';
 import { observe } from './observe.js';
 import { selftest } from './selftest.js';
 
@@ -48,6 +49,7 @@ export function routes<A extends App, S extends Scenario<A>>(eye: Eye<A, S>) {
             await keyboardWalk(page, { scenario: sc.name, test: name });
             await obs.snap();
           }
+          if (eye.discover && vp === viewports[0]) await discover(page, app, paths, eye, { scenario: sc.name, test: name }, obs);
           // After the pages are open: stop the server and so on, then look again even if nothing seems to change.
           if (sc.after && vp === viewports[viewports.length - 1]) { await sc.after(app); await page.waitForTimeout(4000); await obs.snap(true); }
           await obs.done();
@@ -68,20 +70,31 @@ export function monkeys<A extends App, S extends Scenario<A>>(eye: Eye<A, S>) {
       test(`monkey ${sc.name} seed ${seed}`, async ({ browser }) => {
         test.setTimeout(600_000);
         const app = await launch(eye, sc);
+        let stopped = false;
+        const stop = async () => { if (!stopped) { stopped = true; await app.close(); } };
         try {
           const paths = await sc.setup(app);
           const ctx = await browser.newContext({ viewport: (eye.viewports ?? DEFAULT_VIEWPORTS)[0] });
           const page = await ctx.newPage();
           const obs = await observe(page, eye, { scenario: sc.name, test: `monkey#${seed}`, noPass: sc.noPass, maxStates: 80, axe: false, truth: truthFor(eye, app), expected: sc.expected });
-          await openAndWait(page, openUrl(app, paths[paths.length - 1]), eye);
+          // The first path, as the docs say: scenarios list the main screen first.
+          await openAndWait(page, openUrl(app, paths[0]), eye);
           mkdirSync(join(runDir(), 'monkey'), { recursive: true });
           // Written as it goes, so a run that hangs still says what it last did.
           const file = join(runDir(), 'monkey', `${sc.name}-${seed}.txt`);
           writeFileSync(file, '');
-          await monkey(page, app.url, seed, steps, { avoid: eye.monkey?.avoid, words: eye.monkey?.words, onStep: (line) => appendFileSync(file, `${line}\n`) });
+          const did: Step[] = [];
+          await monkey(page, app.url, seed, steps, { avoid: eye.monkey?.avoid, words: eye.monkey?.words, base: { scenario: sc.name, test: `monkey#${seed}` }, home: openUrl(app, paths[0]), onStep: (line) => appendFileSync(file, `${line}\n`), steps: did });
           await obs.done();
           await ctx.close();
-        } finally { await app.close(); }
+          await stop();
+          const sh = eye.monkey?.shrink;
+          if (sh !== false && !flag('WATCHINGEYE_NO_SHRINK')) {
+            const budget = { max: sh?.max ?? 2, replays: sh?.replays ?? 20, seconds: sh?.seconds ?? 90 };
+            test.setTimeout(600_000 + budget.max * (budget.seconds + 30) * 1000);
+            await shrinkFound(browser, eye, sc, `monkey#${seed}`, did, budget);
+          }
+        } finally { await stop(); }
       });
     }
   }
@@ -113,5 +126,85 @@ export function crawl<A extends App, S extends Scenario<A>>(eye: Eye<A, S>) {
         for (const f of found) record.finding(f);
       } finally { await app.close(); }
     });
+  }
+}
+
+/** Follow same-origin links from the listed pages, breadth first: each new page is checked, and a link that fails is a broken-link. */
+async function discover<A extends App>(page: Page, app: A, listed: string[], eye: Eye<A, Scenario<A>>, base: { scenario: string; test: string }, obs: { snap: () => Promise<void> }) {
+  const o = typeof eye.discover === 'object' ? eye.discover : {};
+  const max = o.max ?? 20;
+  const origin = new URL(app.url).origin;
+  const key = (u: URL) => { const q = new URLSearchParams(); for (const k of o.keep ?? []) { const v = u.searchParams.get(k); if (v !== null) q.set(k, v); } return u.pathname + (q.size ? `?${q}` : ''); };
+  const done = new Set(listed.map((p) => key(new URL(p, origin))));
+  const queue: { path: string; from: string }[] = [];
+  const collect = async (from: string) => {
+    const hrefs = await page.$$eval('a[href]', (as) => as.filter((a) => !a.hasAttribute('download')).map((a) => (a as HTMLAnchorElement).href)).catch(() => [] as string[]);
+    for (const h of hrefs) { const u = new URL(h); if (u.origin !== origin) continue; const k = key(u); if (!done.has(k)) { done.add(k); queue.push({ path: k, from }); } }
+  };
+  for (const p of listed) { await openAndWait(page, openUrl(app, p), eye); await collect(p); }
+  let visited = 0;
+  while (queue.length && visited < max) {
+    const { path, from } = queue.shift()!;
+    visited++;
+    const res = await page.goto(openUrl(app, path)).catch(() => null);
+    if (!res || res.status() >= 400) {
+      record.finding({ ...base, source: 'routes', kind: 'broken-link', severity: 'medium', url: scrub(from, eye.secrets), selector: `a[href="${path}"]`, message: `${from} links to ${path}, which answers ${res ? res.status() : 'nothing'}` });
+      continue;
+    }
+    if (eye.ready) await eye.ready(page, page.url()).catch(() => undefined);
+    await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => undefined);
+    await obs.snap();
+    await collect(path);
+  }
+  // Back where the scenario left off, so its `after` (stop the server, …) acts on the page it expects.
+  await openAndWait(page, openUrl(app, listed[0]!), eye);
+}
+
+/** What a replay found out about one problem: written as run/repro/<id>.json, read by the report. */
+export type ReproRecord = { id: string; kind: string; scenario: string; reproduced: boolean; from: number; steps: number; replays: number; spec?: string; message: string; selector?: string; prefix: Step[] };
+
+/**
+ * Shrink each problem the monkey found (worst first, up to `max`) to the fewest steps that still show it, by
+ * replaying subsets in a fresh app (ddmin), and write a Playwright spec that fails while it is there.
+ */
+async function shrinkFound<A extends App, S extends Scenario<A>>(browser: Browser, eye: Eye<A, S>, sc: S, testName: string, steps: Step[], budget: { max: number; replays: number; seconds: number }) {
+  const RANK = { high: 0, medium: 1, low: 2, info: 3 } as const;
+  const mine = findings().filter((f) => f.scenario === sc.name && f.test === testName && (f.severity === 'high' || f.severity === 'medium') && f.kind !== 'page-unresponsive');
+  const first = new Map<string, Finding>();
+  for (const f of mine) { const id = stableId(f); const had = first.get(id); if (!had || (f.at ?? 0) < (had.at ?? 0)) first.set(id, f); }
+  // What showed before any step, the route sweep already reaches: shrink only what took steps to find.
+  const picks = [...first.entries()].filter(([, f]) => steps.some((s) => (s.at ?? 0) < (f.at ?? 0))).sort(([, a], [, b]) => RANK[a.severity] - RANK[b.severity] || (a.at ?? 0) - (b.at ?? 0)).slice(0, budget.max);
+  const dir = join(runDir(), 'repro');
+  mkdirSync(dir, { recursive: true });
+  // So `npx playwright test -c <out>/run/repro` runs the specs where they are.
+  writeFileSync(join(dir, 'playwright.config.ts'), "export default { testDir: '.', timeout: 120_000, workers: 1 };\n");
+  const vp = (eye.viewports ?? DEFAULT_VIEWPORTS)[0];
+  for (const [id, f] of picks) {
+    const prefix = steps.filter((s) => (s.at ?? 0) < (f.at ?? Infinity));
+    const deadline = Date.now() + budget.seconds * 1000;
+    let replays = 0;
+    const shows = async (xs: Step[]) => {
+      if (Date.now() > deadline) return false;
+      replays++;
+      const ctx = await browser.newContext({ viewport: vp });
+      try {
+        const page = await ctx.newPage();
+        const r = await reproduce(page, eye, { scenario: sc.name });
+        await play(page, xs, 1500, r.add);
+        await page.waitForTimeout(400);
+        return (await r.found()).some((g) => stableId(g) === id);
+      } catch { return false; } finally { await ctx.close(); }
+    };
+    const rec: ReproRecord = { id, kind: f.kind, scenario: sc.name, reproduced: false, from: prefix.length, steps: prefix.length, replays: 0, message: f.message, ...(f.selector ? { selector: f.selector } : {}), prefix };
+    if (await shows(prefix)) {
+      const small = await ddmin(prefix, shows, budget.replays - 1);
+      const minimal = small.items.map(({ at: _a, ...s }) => s as Step);
+      const rel = eye.file ? relative(dir, eye.file).replace(/\\/g, '/') : undefined;
+      const spec = join(dir, `${id}.spec.ts`);
+      writeFileSync(spec, specFor({ id, kind: f.kind, message: f.message, scenario: sc.name, steps: minimal, eyeImport: rel ? (rel.startsWith('.') ? rel : `./${rel}`) : undefined, replays, from: prefix.length }));
+      Object.assign(rec, { reproduced: true, steps: minimal.length, spec });
+    }
+    rec.replays = replays;
+    writeFileSync(join(dir, `${id}.json`), JSON.stringify(rec, null, 2));
   }
 }

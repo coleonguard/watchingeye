@@ -1,50 +1,95 @@
 import type { FullResult, Reporter, TestCase, TestResult } from '@playwright/test/reporter';
 import { chromium } from '@playwright/test';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { flag } from './config.js';
-import { type Finding, merge, type Merged, out, readJsonl, runDir, type StateRecord } from './findings.js';
+import { type Finding, merge, type Merged, out, placeOf, readJsonl, runDir, stableId, type StateRecord } from './findings.js';
+import { compare, type Diff, loadHistory, type RunRecord, saveRun } from './history.js';
 
 /** Clears the last run, then turns findings and states into report.md, findings.json and contact sheets. */
 export default class EyeReporter implements Reporter {
   private failed: string[] = [];
+  private ran = 0;
+  private skipped: string[] = [];
   constructor(private readonly opts: { title?: string } = {}) {}
-  onBegin() { if (!flag('WATCHINGEYE_KEEP')) rmSync(runDir(), { recursive: true, force: true }); mkdirSync(runDir(), { recursive: true }); }
+  // The run folder is emptied by the global setup (sweepConfig), so other reporters cannot leave it stale.
+  onBegin() { mkdirSync(runDir(), { recursive: true }); }
   onTestEnd(test: TestCase, result: TestResult) {
+    this.ran++;
+    if (result.status === 'skipped') this.skipped.push(`${test.title}: ${test.annotations?.find((a) => a.type === 'skip')?.description ?? 'skipped'}`);
     if (result.status !== 'passed' && result.status !== 'skipped') this.failed.push(`${test.title}: ${result.error?.message?.split('\n')[0] ?? result.status}`);
   }
-  async onEnd(_r: FullResult) {
-    const run = runDir();
-    const raw = readJsonl<Finding>(join(run, 'findings.jsonl')).filter((f) => f.scenario !== 'selftest');
-    for (const f of this.failed) raw.push({ source: 'runner', kind: 'test-failed', severity: 'high', scenario: 'runner', message: f });
-    const states = readJsonl<StateRecord>(join(run, 'states.jsonl'));
-    const merged = merge(raw);
-    writeFileSync(join(run, 'findings.json'), JSON.stringify(merged, null, 2));
-    writeFileSync(join(run, 'report.md'), report(merged, states, raw.length, this.opts.title));
-    const pages = await sheets(merged, raw, states);
-    const count = (s: string) => merged.filter((f) => f.severity === s).length;
-    console.log(`\nwatchingeye: ${states.length} states, ${merged.length} problems (high ${count('high')}, medium ${count('medium')}, low ${count('low')}, info ${count('info')})`);
-    console.log(`  report  ${relative(process.cwd(), join(run, 'report.md'))}`);
-    for (const p of pages) console.log(`  sheet   ${relative(process.cwd(), p)}`);
+  async onEnd(_r?: FullResult) {
+    // Nothing ran (playwright test --list, or a filter that matched nothing): keep the last report.
+    if (!this.ran) return;
+    await summarise({ title: this.opts.title, failed: this.failed, skipped: this.skipped });
   }
 }
 
+/**
+ * Merge the run's findings into findings.json, report.md and contact sheets. Called by the reporter, and by the
+ * global teardown when the reporter did not run (another --reporter replaced it).
+ */
+export async function summarise(o: { title?: string; failed?: string[]; skipped?: string[] } = {}) {
+  const run = runDir();
+  const raw = readJsonl<Finding>(join(run, 'findings.jsonl')).filter((f) => f.scenario !== 'selftest');
+  for (const f of o.failed ?? []) raw.push({ source: 'runner', kind: 'test-failed', severity: 'high', scenario: 'runner', message: f });
+  const states = readJsonl<StateRecord>(join(run, 'states.jsonl'));
+  const merged = merge(raw, states);
+  mkdirSync(run, { recursive: true });
+  // What the monkey's replays found out, by stable id.
+  const reproDir = join(run, 'repro');
+  if (existsSync(reproDir)) for (const file of readdirSync(reproDir).filter((x) => x.endsWith('.json'))) {
+    const r = JSON.parse(readFileSync(join(reproDir, file), 'utf8')) as { id: string } & NonNullable<Merged['repro']>;
+    const f = merged.find((m) => m.id === r.id);
+    if (f) f.repro = { reproduced: r.reproduced, from: r.from, steps: r.steps, replays: r.replays, ...(r.spec ? { spec: r.spec } : {}) };
+  }
+  // Run to run: compare with the kept runs, then keep this one.
+  const runFile = join(run, 'run.json');
+  const id = (existsSync(runFile) ? (JSON.parse(readFileSync(runFile, 'utf8')) as { id?: string }).id : undefined) ?? process.env.WATCHINGEYE_RUN ?? `${Date.now()}`;
+  const now: RunRecord = { id, findings: merged, places: [...new Set(states.map((s) => placeOf(s.url)))] };
+  const history = loadHistory(out()).filter((r) => r.id !== id);
+  const diff = history.length ? compare(history, now) : undefined;
+  if (diff) writeFileSync(join(run, 'diff.json'), JSON.stringify(diff, null, 2));
+  saveRun(out(), now);
+  writeFileSync(join(run, 'findings.json'), JSON.stringify(merged, null, 2));
+  writeFileSync(join(run, 'report.md'), report(merged, states, raw.length, o.title ?? process.env.WATCHINGEYE_TITLE, o.skipped ?? [], diff));
+  const pages = await sheets(merged, raw, states);
+  const count = (s: string) => merged.filter((f) => f.severity === s).length;
+  console.log(`\nwatchingeye: ${states.length} states, ${merged.length} problems (high ${count('high')}, medium ${count('medium')}, low ${count('low')}, info ${count('info')})`);
+  console.log(`  report  ${relative(process.cwd(), join(run, 'report.md'))}`);
+  for (const p of pages) console.log(`  sheet   ${relative(process.cwd(), p)}`);
+}
+
 /** The report as Markdown: every problem, worst first, with the tools that saw it and its screenshot. */
-export function report(merged: Merged[], states: StateRecord[], raw: number, title = 'UI sweep') {
+export function report(merged: Merged[], states: StateRecord[], raw: number, title = 'UI sweep', skipped: string[] = [], diff?: Diff) {
   const lines = [`# ${title}`, '', `${states.length} screens checked across ${new Set(states.map((s) => s.scenario)).size} scenarios; ${raw} sightings merged into ${merged.length} problems.`, ''];
   const by = new Map<string, number>();
   for (const f of merged) for (const s of f.sources) by.set(s, (by.get(s) ?? 0) + 1);
   lines.push(`By tool: ${[...by].map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`, '');
+  if (diff) {
+    const n = (k: keyof Diff) => diff[k].length;
+    lines.push('## Since the last run', '', `${n('new')} new, ${n('fixed')} fixed, ${n('regressed')} back again, ${n('still')} still there, ${n('flaky')} flaky, ${n('notChecked')} not checked (their pages were not reached).`, '');
+    const list = (head: string, fs: Merged[]) => { if (fs.length) lines.push(`${head}:`, ...fs.map((f) => `- \`${f.id}\` ${f.kind}${f.selector ? ` \`${f.selector}\`` : ''} — ${f.message.slice(0, 120)}`), ''); };
+    list('New', diff.new); list('Back again', diff.regressed); list('Fixed', diff.fixed); list('Not checked', diff.notChecked); list('Flaky', diff.flaky);
+  }
   for (const sev of ['high', 'medium', 'low', 'info'] as const) {
     const fs = merged.filter((f) => f.severity === sev);
     if (!fs.length) continue;
     lines.push(`## ${sev} (${fs.length})`, '');
     for (const f of fs) {
       const shot = f.state ? ` — shot \`run/shots/${f.state}.png\`` : '';
-      lines.push(`- **${f.kind}** [${f.scenario}${f.test ? ` / ${f.test}` : ''}] ${f.message}${f.selector ? ` — \`${f.selector}\`` : ''} (${f.seen}× via ${f.sources.join(', ')})${shot}`);
+      const where = `${(f.scenarios ?? [f.scenario]).join(', ')}${f.viewports?.length ? ` · ${f.viewports.map((w) => `${w}px`).join(', ')}` : ''}${f.test && (f.scenarios?.length ?? 1) === 1 ? ` / ${f.test}` : ''}`;
+      const many = (f.elements ?? 1) > 1 ? `, ${f.elements} elements like it` : '';
+      lines.push(`- \`${f.id}\` **${f.kind}** [${where}] ${f.message}${f.selector ? ` — \`${f.selector}\`` : ''} (${f.seen}× via ${f.sources.join(', ')}${many})${shot}`);
+      for (const other of (f.messages ?? []).slice(1)) lines.push(`  - also: ${other}`);
+      if (f.repro?.reproduced) lines.push(`  - replay: ${f.repro.steps} step${f.repro.steps === 1 ? '' : 's'} (shrunk from ${f.repro.from} in ${f.repro.replays} replays): \`${relative(process.cwd(), f.repro.spec ?? '')}\``);
+      else if (f.repro) lines.push(`  - replay: did not show again in a fresh app after the same ${f.repro.from} steps (flaky, or it needs timing the replay lacks)`);
     }
     lines.push('');
   }
+  // What did not run says how much a quiet report is worth.
+  if (skipped.length) lines.push('## Not run', '', ...skipped.map((x) => `- ${x}`), '');
   return lines.join('\n');
 }
 
@@ -53,9 +98,9 @@ const COLOR: Record<string, string> = { high: '#E5675F', medium: '#ECECEC', low:
 
 /** Contact sheets: every screen with a problem (boxes drawn on it) first, then the clean ones, 6 to a page. */
 async function sheets(merged: Merged[], raw: Finding[], states: StateRecord[]) {
-  const keep = new Set(merged.filter((f) => f.severity !== 'info').map((f) => `${f.kind}|${f.scenario}|${f.selector ?? f.message}`));
+  const keep = new Set(merged.filter((f) => f.severity !== 'info').map((f) => f.id));
   const onState = new Map<string, Finding[]>();
-  for (const f of raw) if (f.state && keep.has(`${f.kind}|${f.scenario}|${f.selector ?? f.message}`)) onState.set(f.state, [...(onState.get(f.state) ?? []), f]);
+  for (const f of raw) if (f.state && keep.has(stableId(f))) onState.set(f.state, [...(onState.get(f.state) ?? []), f]);
   const unique = [...new Map(states.map((s) => [s.state, s])).values()].filter((s) => existsSync(s.shot));
   const ordered = [...unique.filter((s) => onState.has(s.state)), ...unique.filter((s) => !onState.has(s.state))];
   const tiles = ordered.map((s) => {

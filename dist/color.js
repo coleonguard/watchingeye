@@ -47,9 +47,13 @@ export function hueName(h) {
     return 'pink';
 }
 export const GREY_S = 0.16;
+/** Below this chroma (max − min channel, 0..1) a colour reads as grey whatever its HSL saturation: near-black and near-white neutrals. */
+export const GREY_CHROMA = 0.07;
+const chroma = ({ r, g, b }) => (Math.max(r, g, b) - Math.min(r, g, b)) / 255;
 /** A theme's colour rules, ready to judge colours. */
 export function palette(theme) {
     const greyS = theme.greySaturation ?? GREY_S;
+    const greyC = theme.greyChroma ?? GREY_CHROMA;
     const accents = Object.entries(theme.accents).map(([name, hex]) => {
         const c = parseColor(hex);
         if (!c)
@@ -64,7 +68,7 @@ export function palette(theme) {
      */
     const classify = (c) => {
         const x = hsl(c);
-        if (x.s < greyS || x.l < 0.1 || x.l > 0.94)
+        if (x.s < greyS || chroma(c) < greyC || x.l < 0.1 || x.l > 0.94)
             return 'grey';
         for (const a of accents) {
             // Same hue as an accent, either about as vivid or a dark tint of it (a muted border on a dark ground).

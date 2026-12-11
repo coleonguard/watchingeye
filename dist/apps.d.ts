@@ -10,3 +10,22 @@ export declare const openUrl: (app: App, path?: string) => string;
  * the same command (pids get reused).
  */
 export declare function stopStrays(): void;
+export type StartProcessOptions = {
+    /** The program, e.g. process.execPath for node, or 'npm'. */
+    command: string;
+    args?: string[];
+    /** The port the app will listen on (pass the one start() was given). */
+    port: number;
+    /** Path that answers once the app is ready (default '/'): any HTTP status counts as answering. */
+    ready?: string;
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+    /** How long to wait for the app to answer (default 30 s). */
+    timeout_ms?: number;
+};
+/**
+ * Start an app as a child process for `Eye.start`: waits until http://127.0.0.1:<port><ready> answers, fails
+ * with the process's output if it exits first or never answers, and returns an App whose `kill` and `close`
+ * stop it. A scenario's `after` can call `app.kill()` to take the server away mid-test.
+ */
+export declare function startProcess(o: StartProcessOptions): Promise<App>;

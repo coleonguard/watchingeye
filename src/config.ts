@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 
 /** A running copy of the app under test, started by the eye's `start` for one scenario. */
@@ -44,22 +45,38 @@ export interface Theme {
   forbidden?: string[];
   /** Saturation below this reads as grey (default 0.16). */
   greySaturation?: number;
+  /** Below this chroma (max − min RGB channel, 0..1) a colour is grey regardless of saturation (default 0.07): keeps tinted near-blacks and near-whites quiet. */
+  greyChroma?: number;
 }
 
 export interface Evidence<A extends App = App> {
-  /** The colour that claims success. Every mark drawn in it must be backed. */
-  pass: string;
+  /** The colour that claims success. Every mark drawn in it must be backed. Leave out to check only claims in words. */
+  pass?: string;
   /** What the app's API says, read just before and just after each screenshot. */
   truth?(app: A): Promise<Truth>;
   /** The attribute on an element (or an ancestor) naming the scope a mark is about. */
   scopeAttr?: string;
   /** The scope of a whole page, from its URL, for marks with no scope attribute. */
   scopeOf?(url: URL): string | undefined;
+  /**
+   * Facts from the page's own API responses. By default the eye guesses: JSON objects with an identity (id, name,
+   * key, slug, title) and a verdict (status, state, health, ok, …). Give a function to read them exactly, or false
+   * to read none. A failed refresh makes what it had said unknown.
+   */
+  facts?: false | ((path: string, json: unknown) => { id: string; title?: string; verdict: 'pass' | 'fail' | 'unknown'; stale?: boolean; at?: number }[]);
+  /** Treat guessed network facts as sure: a claim they contradict is high, not medium. Implied when `facts` is a function. */
+  trustNetwork?: boolean;
+  /** Words that claim success in any colour (replaces the default: passed, passing, healthy, operational, saved, synced, …). */
+  passWords?: RegExp;
+  /** Facts whose own time is older than this are stale (off by default: an old result can still be the latest). */
+  maxAge_ms?: number;
 }
 
 export interface Eye<A extends App = App, S extends Scenario<A> = Scenario<A>> {
   /** The app's name, for reports. */
   name: string;
+  /** The file that defines this eye: replay specs import it. Set by defineEye from where it is called. */
+  file?: string;
   /** Start a fresh copy of the app for one scenario on this port. */
   start(port: number, scenario: S): Promise<A>;
   scenarios: S[];
@@ -67,17 +84,30 @@ export interface Eye<A extends App = App, S extends Scenario<A> = Scenario<A>> {
   evidence?: Evidence<A>;
   /** Wait until a page is drawn after navigation (beyond network idle). */
   ready?(page: Page, url: string): Promise<void>;
-  /** Selectors the screen rules skip (canvases are always skipped). */
+  /** Selectors the screen rules and the pixel scan skip (canvases are always skipped by the layout rules, but their pixels are scanned unless listed here). */
   ignore?: string[];
+  /** The app's own overlays (an open nav panel, a drawer) as selectors, beyond menus, dialogs and tooltips: what they cover on purpose is not "covered", and they are checked against what covers them. Elements can also say data-eye-layer. */
+  layers?: string[];
   /** Attributes that hold a hover tip with the full text (default data-tip, title, aria-label). */
   tipAttrs?: string[];
+  /**
+   * Also visit same-origin pages linked from the listed ones (the route sweep, at the first width), up to `max`
+   * (default 20), keeping the query parameters named in `keep` (e.g. lang). A link that answers 4xx/5xx is a
+   * `broken-link`. Off by default.
+   */
+  discover?: boolean | { max?: number; keep?: string[] };
   /** Window sizes for the route sweep (default 1440×900 and 1024×700). */
   viewports?: { width: number; height: number }[];
   monkey?: {
-    /** Controls whose words match this are never pressed (export, order, delete…). */
+    /** Controls whose words (text, aria-label, tip) match this are never pressed. Replaces DEFAULT_AVOID: use whole words (\\b…\\b). */
     avoid?: RegExp;
     /** What it types into fields. */
     words?: string[];
+    /**
+     * Shrink what it finds to the fewest steps that still show it, and write a replay spec for each
+     * (run/repro/<id>.spec.ts). Each replay starts a fresh app. Default { max: 2, replays: 20, seconds: 90 }; false to skip.
+     */
+    shrink?: false | { max?: number; replays?: number; seconds?: number };
     steps?: number;
     seeds?: number[];
   };
@@ -92,12 +122,28 @@ export interface Eye<A extends App = App, S extends Scenario<A> = Scenario<A>> {
 
 /** Identity, for type inference in the eye's config file. */
 export function defineEye<A extends App, S extends Scenario<A>>(eye: Eye<A, S>): Eye<A, S> {
+  // Replay specs import the eye: remember the file that defined it (WATCHINGEYE_EYE overrides).
+  const file = process.env.WATCHINGEYE_EYE ?? callerFile();
+  if (file && !eye.file) Object.defineProperty(eye, 'file', { value: file, enumerable: false });
   return eye;
 }
 
+/** The file that called into this module, from the stack. */
+function callerFile(): string | undefined {
+  const here = fileURLToPath(import.meta.url);
+  for (const l of (new Error().stack ?? '').split('\n').slice(1)) {
+    const m = /((?:file:\/\/)?\/[^():]+?):\d+:\d+\)?$/.exec(l.trim());
+    if (!m) continue;
+    const f = m[1]!.startsWith('file://') ? fileURLToPath(m[1]!) : m[1]!;
+    if (f !== here && !/[\\/]node_modules[\\/]/.test(f)) return f;
+  }
+  return undefined;
+}
+
 export const DEFAULT_VIEWPORTS = [{ width: 1440, height: 900 }, { width: 1024, height: 700 }];
-export const DEFAULT_WORDS = ['', 'R1', 'Zürich ', 'a'.repeat(120), '<b>x</b>', '-1', '1e9', '   ', 'display'];
-export const DEFAULT_AVOID = /delete|remove|export|order|upload|purchase|buy|pay|sign out|log out/i;
+export const DEFAULT_WORDS = ['', 'R1', 'Zürich ', 'a'.repeat(120), '<b>x</b>', '-1', '1e9', '   ', 'display', '😀🎉', '12345678901234567890', 'a\u200bb', "O'Brien"];
+/** Whole words, so "Continue to payment" is pressed and "Pay now" is not. An eye's own `monkey.avoid` replaces this. */
+export const DEFAULT_AVOID = /\b(delete|export|place order|order now|submit order|upload|purchase|buy|pay|pay now|sign out|log out|unsubscribe)\b/i;
 export const DEFAULT_AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
 /** A URL with the eye's secrets replaced and the origin dropped (shorter in reports). */

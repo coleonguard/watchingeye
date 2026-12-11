@@ -16,6 +16,8 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       - name: self-test and the example sweep
         run: pnpm example
+      - name: demos (each must find exactly its planted bugs)
+        run: node bin/demos.mjs
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: watchingeye-example, path: .watchingeye/, if-no-files-found: ignore }

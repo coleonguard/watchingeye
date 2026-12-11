@@ -8,6 +8,7 @@ import { palette, parseColor } from './color.js';
 import { DEFAULT_AXE_TAGS, flag, scrub } from './config.js';
 import { baselinesDir, record, runDir } from './findings.js';
 import { installEye } from './inpage.js';
+import { claimedAge_ms, countClaims, factsFrom, namedIn, successWords } from './facts.js';
 const id = (...parts) => createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 12);
 export function inPageOptions(looks) {
     const pass = looks.evidence?.pass ? parseColor(looks.evidence.pass) : null;
@@ -17,6 +18,8 @@ export function inPageOptions(looks) {
         scopeAttr: looks.evidence?.scopeAttr ?? null,
         tipAttrs: looks.tipAttrs ?? ['data-tip', 'title', 'aria-label'],
         secrets: looks.secrets ?? ['token'],
+        layers: (looks.layers ?? []).join(', '),
+        claimWords: looks.evidence ? successWords(looks.evidence.passWords).source : null,
     };
 }
 /**
@@ -28,12 +31,17 @@ export async function observe(page, looks, o) {
     let chain = Promise.resolve();
     let closed = false;
     const secrets = looks.secrets ?? ['token'];
-    const ctx = { o, looks: looks, pal: palette(looks.theme), secrets };
+    const net = new Map();
+    const ctx = { o, looks: looks, pal: palette(looks.theme), secrets, net };
     const base = { scenario: o.scenario, test: o.test };
     const add = (f) => {
         if (f.source === 'console' && o.expected?.some((r) => r.test(f.message)))
             return;
-        record.finding({ ...base, ...f });
+        const full = { ...base, ...f, at: Date.now() };
+        if (o.sink)
+            o.sink(full);
+        else
+            record.finding(full);
     };
     const clean = (u) => scrub(u, secrets);
     // The browser logs every 4xx/5xx as "Failed to load resource"; the response listener reports those with the URL.
@@ -46,13 +54,59 @@ export async function observe(page, looks, o) {
             return; // navigation and teardown cancel requests
         add({ source: 'console', kind: 'request-failed', severity: 'medium', url: clean(page.url()), message: `${r.method()} ${clean(r.url())}: ${why}` });
     });
+    // A failed page load belongs to the page asked for, not the one the browser was leaving.
     page.on('response', (r) => { if (r.status() >= 400)
-        add({ source: 'console', kind: 'http-error', severity: r.status() >= 500 ? 'high' : 'low', url: clean(page.url()), message: `${r.status()} ${r.request().method()} ${clean(r.url())}` }); });
-    await page.exposeBinding('__eyeSettled', (_src, sig) => {
+        add({ source: 'console', kind: 'http-error', severity: r.status() >= 500 ? 'high' : 'low', url: clean(r.request().isNavigationRequest() && r.request().frame() === page.mainFrame() ? r.url() : page.url()), message: `${r.status()} ${r.request().method()} ${clean(r.url())}` }); });
+    // Claims are checked against what the page itself was told: read facts from its JSON responses.
+    const ev = looks.evidence;
+    if (ev && ev.facts !== false) {
+        const told = new Set();
+        const pathOf = (u) => { try {
+            return new URL(u).pathname;
+        }
+        catch {
+            return u;
+        } };
+        page.on('response', async (r) => {
+            const req = r.request();
+            if (closed || !['fetch', 'xhr'].includes(req.resourceType()))
+                return;
+            const path = pathOf(r.url());
+            if (r.status() >= 400) {
+                const e = net.get(path);
+                if (e)
+                    e.failedAt = Date.now();
+                return;
+            }
+            if (!/json/i.test(r.headers()['content-type'] ?? ''))
+                return;
+            const json = await r.json().catch(() => undefined);
+            if (json === undefined)
+                return;
+            const now = Date.now();
+            const fs = typeof ev.facts === 'function'
+                ? ev.facts(path, json).map((f) => ({ id: f.id, title: f.title ?? f.id, verdict: f.verdict, stale: !!f.stale, at: f.at ?? now, source: path }))
+                : factsFrom(path, json, now);
+            if (!fs.length)
+                return;
+            net.set(path, { facts: fs, okAt: now });
+            // Say what was learned, once per path, so a wrong guess is visible in the report.
+            if (!told.has(path)) {
+                told.add(path);
+                add({ source: 'invariants', kind: 'facts-read', severity: 'info', url: clean(page.url()), message: `${fs.length} facts from ${path}: ${fs.slice(0, 6).map((f) => `${f.title} ${f.verdict}${f.stale ? ' (stale)' : ''}`).join(', ')}${fs.length > 6 ? ', …' : ''}` });
+            }
+        });
+        page.on('requestfailed', (r) => { const e = net.get(pathOf(r.url())); if (e && !closed)
+            e.failedAt = Date.now(); });
+    }
+    await page.exposeBinding('__eyeSettled', (_src, sig, m) => {
         if (closed || seen.has(sig) || seen.size >= (o.maxStates ?? 60))
             return;
         seen.add(sig);
-        chain = chain.then(() => bounded(page, sig, ctx, add)).catch(() => { });
+        // A measurement taken as the person acted is checked even after the page moves on; a quiet screen is
+        // measured when its turn comes. If the page moved on mid-capture, forget it so it is checked next time.
+        chain = chain.then(() => bounded(page, sig, ctx, add, m)).catch(() => { if (!m)
+            seen.delete(sig); });
     });
     await page.addInitScript(installEye, inPageOptions(ctx.looks));
     return {
@@ -62,7 +116,7 @@ export async function observe(page, looks, o) {
             const sig = raw && again ? `${raw}+${seen.size}` : raw;
             if (sig && !seen.has(sig) && seen.size < (o.maxStates ?? 60)) {
                 seen.add(sig);
-                chain = chain.then(() => bounded(page, sig, ctx, add)).catch(() => { });
+                chain = chain.then(() => bounded(page, sig, ctx, add)).catch(() => { seen.delete(sig); });
             }
             await chain;
         },
@@ -75,20 +129,41 @@ export function within(p, ms) {
     let t;
     return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error(`no answer in ${ms} ms`)), ms); })]).finally(() => clearTimeout(t));
 }
+/** Errors that mean the app is not answering, as opposed to a bug in the eye's own truth function. */
+const unreachable = (e) => { const x = e; return /ECONNREFUSED|ECONNRESET|EPIPE|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|EAI_AGAIN|UND_ERR|fetch failed|connection refused|socket hang up|network|aborted|timed? ?out|status 5\d\d/i.test(`${x?.message ?? e} ${x?.code ?? ''} ${x?.cause?.code ?? ''} ${x?.cause?.message ?? ''}`); };
 /** One capture may not hold up the rest: a page that stops answering is itself a finding. */
-async function bounded(page, sig, ctx, add) {
+async function bounded(page, sig, ctx, add, pre) {
     const url = scrub(page.url(), ctx.secrets);
-    await within(capture(page, sig, ctx, add), CAPTURE_MS).catch((e) => {
+    await within(capture(page, sig, ctx, add, pre), CAPTURE_MS).catch((e) => {
         if (/no answer in/.test(e.message))
             add({ source: 'invariants', kind: 'page-unresponsive', severity: 'high', url, state: sig, message: `Checking this screen took over ${CAPTURE_MS / 1000} s: the page stopped answering (${url})` });
         else
             throw e;
     });
 }
-async function capture(page, sig, { o, looks, pal, secrets }, add) {
-    const truthBefore = o.truth ? await o.truth().catch(() => undefined) : undefined;
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    const m = (await page.evaluate(() => window.__eyeMeasure()));
+async function capture(page, sig, ctx, add, pre) {
+    const { o, looks, pal, secrets } = ctx;
+    const truthErr = [];
+    const readTruth = () => o.truth().catch((e) => { if (!unreachable(e))
+        truthErr.push(String(e?.stack ?? e).split('\n').slice(0, 3).join(' ')); return undefined; });
+    const truthBefore = o.truth ? await readTruth() : undefined;
+    const measureNow = async () => {
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        return (await page.evaluate(() => window.__eyeMeasure()));
+    };
+    // Not before the app says it is drawn: a loading screen is not the screen. A screen measured as someone
+    // acted keeps its measurement (they saw it). The quiet screen then measured is whatever is there once ready.
+    if (!pre && looks.ready)
+        await within(looks.ready(page, page.url()), 10_000).catch(() => undefined);
+    const m = pre ?? (await measureNow());
+    // A control covered for a moment (a menu still sliding in) is not a bug: look again and keep what stays covered.
+    if (!pre && m.covered.length) {
+        await page.waitForTimeout(300);
+        const again = await measureNow().catch(() => null);
+        if (again && again.signature === m.signature)
+            m.covered = m.covered.filter((c) => again.covered.some((d) => d.selector === c.selector && d.by === c.by));
+    }
+    const late = !!pre && (await page.evaluate(() => window.__eyeSignature?.() ?? '').catch(() => '')) !== sig;
     const vp = page.viewportSize() ?? { width: 0, height: 0 };
     const state = id(o.scenario, o.test, sig, `${vp.width}x${vp.height}`);
     const shots = join(runDir(), 'shots');
@@ -96,7 +171,7 @@ async function capture(page, sig, { o, looks, pal, secrets }, add) {
     mkdirSync(shots, { recursive: true });
     const png = await page.screenshot({ path: shot, scale: 'css', animations: 'disabled', caret: 'hide' });
     const url = scrub(page.url(), secrets);
-    record.state({ state, scenario: o.scenario, test: o.test, url, viewport: vp, shot, title: m.title, at: Date.now() });
+    record.state({ state, scenario: o.scenario, test: o.test, url, viewport: vp, shot, title: m.title, at: Date.now(), ...(late ? { late: true } : {}) });
     const at = { state, url };
     for (const c of m.covered)
         add({ ...at, source: 'invariants', kind: 'covered', severity: c.inLayer ? 'high' : 'medium', selector: c.selector, box: c.box, message: `${c.selector} is under ${c.by}${c.inLayer ? ' (inside an open menu or dialog)' : ''}` });
@@ -112,6 +187,8 @@ async function capture(page, sig, { o, looks, pal, secrets }, add) {
         add({ ...at, source: 'invariants', kind: 'sideways-scroll', severity: 'medium', message: `The page scrolls sideways by ${m.hscroll}px at ${vp.width}px wide` });
     for (const t of m.textOverlap)
         add({ ...at, source: 'invariants', kind: 'text-overlap', severity: 'medium', selector: `${t.a} ⨯ ${t.b}`, box: t.box, message: `Text drawn over text: ${t.text}` });
+    for (const d of m.modalLeaks ?? [])
+        add({ ...at, source: 'invariants', kind: 'modal-leak', severity: 'medium', selector: d.selector, box: d.box, message: `Dialog "${d.label}" says aria-modal, but the page around it still takes clicks (no backdrop, nothing inert)` });
     for (const i of m.brokenImages)
         add({ ...at, source: 'invariants', kind: 'broken-image', severity: 'high', selector: i.selector, box: i.box, message: `Image did not load: ${i.src}` });
     if (o.noPass)
@@ -119,10 +196,12 @@ async function capture(page, sig, { o, looks, pal, secrets }, add) {
             add({ ...at, source: 'invariants', kind: 'pass-without-evidence', severity: 'high', selector: p.selector, box: p.box, message: `Pass colour on "${p.text}" in a scenario with no evidence` });
     else if (o.truth && m.pass.length) {
         // Read before and after: a check that finished in between is not a lie, so only flag what both readings contradict.
-        const after = await o.truth().catch(() => undefined);
+        const after = await readTruth();
         const [t1, t2] = [truthBefore ?? {}, after ?? {}];
         // The app cannot answer at all (it stopped): nothing backs any pass mark on screen.
-        if (!truthBefore && !after)
+        if (truthErr.length)
+            add({ ...at, source: 'runner', kind: 'truth-error', severity: 'high', message: `The eye's truth function threw, so pass marks here were not checked: ${scrub(truthErr[0], secrets)}` });
+        else if (!truthBefore && !after)
             for (const p of m.pass)
                 add({ ...at, source: 'invariants', kind: 'pass-not-backed', severity: 'high', selector: p.selector, box: p.box, message: `Pass colour on "${p.text}" while the app cannot be reached, so nothing backs it` });
         const here = looks.evidence?.scopeOf?.(new URL(page.url()));
@@ -130,12 +209,22 @@ async function capture(page, sig, { o, looks, pal, secrets }, add) {
             const scope = p.scope ?? here;
             if (!scope)
                 continue;
-            const lies = (t) => Object.entries(t[scope] ?? {}).filter(([id, v]) => new RegExp(`\\b(${esc(id)}|${esc(v.title)})\\b`, 'i').test(p.context) && (v.verdict !== 'pass' || v.stale));
+            if (!truthBefore || !after)
+                continue;
+            // Which checks this mark speaks for: those named near it, or the only check its scope has.
+            const named = (t) => { const all = Object.entries(t[scope] ?? {}); const hit = all.filter(([id, v]) => new RegExp(`\\b(${esc(id)}|${esc(v.title)})\\b`, 'i').test(p.context)); return hit.length ? hit : all.length === 1 ? all : []; };
+            if (!named(t1).length && !named(t2).length) {
+                const why = t2[scope] ? `none of its checks (${Object.values(t2[scope]).map((v) => v.title).join(', ')}) is named near it` : 'the app reports no checks for that scope';
+                add({ ...at, source: 'invariants', kind: 'pass-unmatched', severity: p.scope ? 'medium' : 'low', selector: p.selector, box: p.box, message: `Pass colour on "${p.text.slice(0, 40)}" on ${scope}, but nothing backs it: ${why}` });
+                continue;
+            }
+            const lies = (t) => named(t).filter(([, v]) => v.verdict !== 'pass' || v.stale);
             const both = lies(t1).filter(([id]) => lies(t2).some(([j]) => j === id));
             for (const [id, v] of both)
                 add({ ...at, source: 'invariants', kind: 'pass-not-backed', severity: 'high', selector: p.selector, box: p.box, message: `Pass colour for ${v.title} on ${scope}, but the app says ${v.stale ? 'its result is stale' : v.verdict} (near "${p.context.slice(0, 50)}")`, extra: { check: id } });
         }
     }
+    checkClaims(m, ctx, add, at, truthBefore, looks.evidence?.scopeOf?.(new URL(page.url())));
     for (const c of m.colors) {
         const v = parseColor(c.value);
         if (!v)
@@ -144,7 +233,9 @@ async function capture(page, sig, { o, looks, pal, secrets }, add) {
         if (bad)
             add({ ...at, source: 'invariants', kind: bad.forbidden ? 'forbidden-colour' : 'off-palette', severity: bad.forbidden ? 'high' : 'low', selector: c.selector, box: c.box, message: `${bad.hue} ${c.prop} ${c.value} (on ${c.count} element${c.count > 1 ? 's' : ''}) is not a theme colour` });
     }
-    pixels(png, vp, pal, add, at);
+    // A screenshot taken after the page moved on is not the measured screen: skip the pixel scan on it.
+    if (!late)
+        pixels(png, vp, pal, add, at, m.ignored ?? []);
     if (o.axe !== false) {
         try {
             let axe = new AxeBuilder({ page }).exclude('canvas');
@@ -164,14 +255,80 @@ async function capture(page, sig, { o, looks, pal, secrets }, add) {
         diff(png, o, sig, vp, add, at);
 }
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const PASSY = /^(healthy|passing|passed|up|online|green|succeeded|complete|completed|done|ok|operational)$/;
+const FAILY = /^(unhealthy|failing|failed|down|offline|red|degraded)$/;
+/** Success words about the whole page, as opposed to one action ("Saved"): with no fact named, they speak for all. */
+const WHOLE = /\b(all|every|operational|healthy|passing|passed)\b/i;
+/**
+ * Claims in words against facts: success words, counts and freshness. Facts come from the truth function for
+ * the claim's scope, else from the page's own API responses (medium unless the app confirmed how to read them).
+ */
+function checkClaims(m, { looks, net }, add, at, truth, here) {
+    const ev = looks.evidence;
+    if (!ev || !m.claims?.length)
+        return;
+    const now = Date.now();
+    const sure = typeof ev.facts === 'function' || !!ev.trustNetwork;
+    const groups = [...net.entries()].map(([path, e]) => {
+        const failed = !!e.failedAt && e.failedAt > e.okAt;
+        return { path, failed, okAt: e.okAt, facts: e.facts.map((f) => ({ ...f, verdict: failed ? 'unknown' : f.verdict, stale: f.stale || (ev.maxAge_ms ? now - f.at > ev.maxAge_ms : false) })) };
+    });
+    const netFacts = groups.flatMap((g) => g.facts);
+    const fromTruth = (scope) => (scope && truth?.[scope] ? Object.entries(truth[scope]).map(([id, v]) => ({ id, title: v.title, verdict: v.verdict === 'pass' ? 'pass' : v.verdict === 'fail' ? 'fail' : 'unknown', stale: v.stale, at: now, source: 'truth' })) : []);
+    const words = successWords(ev.passWords);
+    const marks = new Set(m.pass.map((p) => p.selector));
+    const say = (f) => `${f.title} ${f.stale ? 'is stale' : f.verdict === 'unknown' ? 'is unknown' : f.verdict === 'fail' ? 'failed' : 'passed'}`;
+    for (const c of m.claims) {
+        const tf = fromTruth(c.scope ?? here);
+        const pool = tf.length ? tf : netFacts;
+        const sev = tf.length || sure ? 'high' : 'medium';
+        const src = tf.length ? 'the app' : `the page's own data (${[...new Set(pool.map((f) => f.source))].join(', ')})`;
+        const base = { ...at, source: 'invariants', selector: c.selector, box: c.box };
+        if (pool.length && words.test(c.text) && !marks.has(c.selector)) {
+            const named = namedIn(pool, c.context);
+            const about = named.length ? named : WHOLE.test(c.text) ? pool : [];
+            const bad = about.filter((f) => f.verdict !== 'pass' || f.stale);
+            if (bad.length)
+                add({ ...base, kind: 'pass-not-backed', severity: sev, message: `"${c.text}" claims success, but ${src} says ${bad.slice(0, 3).map(say).join(', ')}${bad.length > 3 ? ', …' : ''}`, extra: { claim: 'words' } });
+        }
+        for (const k of countClaims(c.text)) {
+            const passy = PASSY.test(k.word), faily = FAILY.test(k.word);
+            if (!passy && !faily)
+                continue;
+            // Facts made unknown by a failed refresh are a staleness problem (stale-claim, pass-not-backed), not a count one.
+            const sets = tf.length ? [tf] : groups.filter((g) => !g.failed).map((g) => g.facts);
+            const set = k.of !== undefined ? sets.find((x) => x.length === k.of) : sets.length === 1 ? sets[0] : undefined;
+            if (!set)
+                continue;
+            const actual = set.filter((f) => (passy ? f.verdict === 'pass' && !f.stale : f.verdict === 'fail')).length;
+            // With unknowns in the set only an overclaim is sure: more healthy than pass, more failing than fail is fine.
+            const unsure = set.some((f) => f.verdict === 'unknown');
+            if (unsure ? passy && k.n > actual : actual !== k.n)
+                add({ ...base, kind: 'count-mismatch', severity: sev, message: `"${c.text}" says ${k.n}${k.of !== undefined ? ` of ${k.of}` : ''} ${k.word}, but ${src} has ${actual}` });
+        }
+        const age = claimedAge_ms(c.text);
+        if (age !== undefined && groups.length) {
+            const failing = groups.find((g) => g.failed);
+            const real = now - Math.max(...groups.map((g) => g.okAt));
+            if (failing && age <= 60_000)
+                add({ ...base, kind: 'stale-claim', severity: 'medium', message: `"${c.text}", but the page's last request for ${failing.path} failed` });
+            else if (real > age + Math.max(30_000, age))
+                add({ ...base, kind: 'stale-claim', severity: 'medium', message: `"${c.text}", but the newest data the page received is ${Math.round(real / 1000)} s old` });
+        }
+    }
+}
 /** Canvas and images included: count saturated pixels outside the palette, by hue, on a sampling grid. */
-function pixels(png, vp, pal, add, at) {
+function pixels(png, vp, pal, add, at, skip = []) {
     const img = PNG.sync.read(png);
+    const kx = img.width / Math.max(1, vp.width), ky = img.height / Math.max(1, vp.height);
+    const masked = (x, y) => skip.some((b) => x >= b.x * kx && x <= (b.x + b.w) * kx && y >= b.y * ky && y <= (b.y + b.h) * ky);
     const hues = new Map();
     let total = 0;
     for (let y = 0; y < img.height; y += 3)
         for (let x = 0; x < img.width; x += 3) {
             total++;
+            if (masked(x, y))
+                continue;
             const i = (y * img.width + x) * 4;
             const bad = pal.offPalette({ r: img.data[i], g: img.data[i + 1], b: img.data[i + 2] });
             if (!bad)

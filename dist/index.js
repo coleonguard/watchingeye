@@ -1,12 +1,15 @@
 export * from './config.js';
 export { palette, parseColor, hsl, hueName } from './color.js';
-export { merge, record, findings, readJsonl, out, runDir, baselinesDir } from './findings.js';
+export { merge, record, findings, readJsonl, out, runDir, baselinesDir, stableId, placeOf, normalise } from './findings.js';
+export { compare, loadHistory, saveRun } from './history.js';
+export { factsFrom, countClaims, claimedAge_ms, successWords, DEFAULT_PASS_WORDS } from './facts.js';
+export { at, play, ddmin, specFor, reproduce } from './replay.js';
 export { observe, inPageOptions, within, CAPTURE_MS } from './observe.js';
 export { keyboardWalk, monkey, openAndWait, rng } from './drive.js';
-export { freePort, launch, openUrl, stopStrays } from './apps.js';
+export { freePort, launch, openUrl, startProcess, stopStrays } from './apps.js';
 export { fromQa, qaNoise, runQaAgent, runExplorbot, qaAgentBin, explorbotBin } from './crawlers.js';
 export { sweep, routes, monkeys, crawl, KINDS, tag } from './sweeps.js';
 export { selftest, plantedColour } from './selftest.js';
 export { watchFixture } from './fixture.js';
 export { sweepConfig } from './playwright.js';
-export { report } from './reporter.js';
+export { report, summarise } from './reporter.js';

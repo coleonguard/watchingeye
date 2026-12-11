@@ -6,11 +6,12 @@ export type SweepConfigOptions = {
     sweeps: string;
     /** Which files in it (default every *.sweep.ts). */
     match?: string | RegExp | (string | RegExp)[];
-    /** The app's own end-to-end specs, run under the eye through `watchFixture`. */
+    /** The app's own end-to-end specs, run under the eye through `watchFixture`. `timeout` per test (default 60 s). */
     flows?: {
         testDir: string;
         use?: PlaywrightTestConfig['use'];
         testMatch?: string | RegExp | (string | RegExp)[];
+        timeout?: number;
     };
     /** The report's heading. */
     title?: string;

@@ -16,6 +16,8 @@ export declare function hsl({ r, g, b }: Rgb): {
 /** A rough name for a hue, for messages ("purple", "orange"). */
 export declare function hueName(h: number): string;
 export declare const GREY_S = 0.16;
+/** Below this chroma (max − min channel, 0..1) a colour reads as grey whatever its HSL saturation: near-black and near-white neutrals. */
+export declare const GREY_CHROMA = 0.07;
 /** A theme's colour rules, ready to judge colours. */
 export declare function palette(theme: Theme): {
     classify: (c: Rgb) => string | null;
