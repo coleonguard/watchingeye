@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, symlinkSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { placeOf } from './findings.js';
 import { inferStyle, styleYaml } from './style.js';
 /** The default runner: `npx playwright test …`, output collected (never on stdout: MCP speaks there). */
@@ -118,8 +118,35 @@ export class Agent {
         const spec = join(this.dir(), 'repro', `${id}.spec.ts`);
         if (!rec?.reproduced || !existsSync(spec))
             return { id, status: 'no-replay', exit: 2, hint: 'No replay spec for this problem: only problems the monkey found get one. Use verify, which re-sweeps.' };
+        this.linkModules(join(this.dir(), 'repro'));
         const r = await this.run(['-c', join(this.dir(), 'repro'), `${id}.spec.ts`], {});
-        return { id, status: r.status === 0 ? 'gone' : 'shows', exit: 0, spec, steps: rec.steps, ...(r.status !== 0 ? { output: r.output.slice(-4000) } : {}) };
+        if (r.status === 0)
+            return { id, status: 'gone', exit: 0, spec, steps: rec.steps };
+        // Only the spec's own last line says the problem is there. A spec that did not load, or a step that no longer
+        // finds its control (the app changed), says nothing either way.
+        const status = /the problem is still there/.test(r.output) ? 'shows' : 'broken';
+        return { id, status, exit: status === 'shows' ? 1 : 2, spec, steps: rec.steps, output: r.output.slice(-4000) };
+    }
+    /**
+     * The run folder may sit outside the package that has Playwright (a monorepo root, with pnpm's strict
+     * node_modules): give the replay folder the config's node_modules, so its specs' imports resolve.
+     */
+    linkModules(repro) {
+        const has = (d) => existsSync(join(d, 'node_modules', '@playwright', 'test'));
+        const up = (from) => { for (let d = resolve(from);; d = dirname(d)) {
+            if (has(d))
+                return d;
+            if (dirname(d) === d)
+                return undefined;
+        } };
+        if (up(repro) || existsSync(join(repro, 'node_modules')))
+            return;
+        const home = up(dirname(resolve(this.o.config)));
+        if (home)
+            try {
+                symlinkSync(join(home, 'node_modules'), join(repro, 'node_modules'), 'dir');
+            }
+            catch { /* the replay will say it could not load */ }
     }
     /**
      * Is it fixed? With a replay spec, run it. Without, sweep the scenarios it showed in and look for it; gone only
@@ -132,6 +159,8 @@ export class Agent {
             return { id, status: 'gone', exit: 0, by: 'replay', spec: rep.spec };
         if (rep.status === 'shows')
             return { id, status: 'still', exit: 1, by: 'replay', spec: rep.spec, output: rep.output };
+        if (rep.status === 'broken')
+            return { id, status: 'not-checked', exit: 2, by: 'replay', spec: rep.spec, hint: 'The replay did not run to its check (it did not load, or a step no longer finds its control). Sweep again, or read the output.', output: rep.output };
         if (!before)
             return { id, status: 'unknown', exit: 2, hint: 'No such problem in the last run.' };
         const s = await this.sweep({ scenarios: before.scenarios, noShrink: true });

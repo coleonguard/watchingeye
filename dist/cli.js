@@ -10,7 +10,7 @@ const HELP = `watchingeye: tells you when your UI lies, and hands you a test tha
   watchingeye sweep [--scenarios a,b] [--kinds routes,monkey]   exit 0 nothing new above low, 1 new problems, 2 broken run
   watchingeye findings [--new] [--severity medium] [--kind k] [--json]
   watchingeye show <id> [--json]
-  watchingeye replay <id>                                       run its minimal replay spec: shows or gone
+  watchingeye replay <id>                                       run its minimal replay spec: gone (0), shows (1), did not run (2)
   watchingeye verify <id>                                       exit 0 gone, 1 still there, 2 not checked
   watchingeye style --infer [--scenarios a,b] [--write file]   a draft style.yaml from what the app uses
   watchingeye mcp                                               the same verbs as an MCP server on stdio

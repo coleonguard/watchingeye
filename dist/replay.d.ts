@@ -89,6 +89,8 @@ export declare function shrink<T>(items: T[], shows: (xs: T[], slow?: boolean) =
     tries: number;
     slow: boolean;
 }>;
+/** The eye in an eye file's exports: its default, or the one named export that is an eye. */
+export declare function eyeOf<E = Eye>(m: Record<string, unknown>): E;
 /** A Playwright spec that replays the steps in a fresh app and fails while the problem (by stable id) is there. */
 export declare function specFor(o: {
     id: string;

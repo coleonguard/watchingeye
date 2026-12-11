@@ -124,7 +124,7 @@ Edit the draft and name it `style.yaml`, and from then on the eye enforces it.
 npx watchingeye sweep [--scenarios a,b] [--kinds routes,monkey]   # exit 0 nothing new above low, 1 new problems, 2 broken run
 npx watchingeye findings --new [--severity medium] [--json]
 npx watchingeye show <id>                                         # the problem, its screenshot, its replay
-npx watchingeye replay <id>                                       # run its minimal spec: shows or gone
+npx watchingeye replay <id>                                       # run its minimal spec: gone (0), shows (1), did not run (2)
 npx watchingeye verify <id>                                       # exit 0 gone, 1 still there, 2 not checked
 npx watchingeye style --infer
 npx watchingeye mcp                                               # the same verbs as MCP tools on stdio

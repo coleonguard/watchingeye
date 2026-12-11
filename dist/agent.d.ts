@@ -90,15 +90,31 @@ export declare class Agent {
         status: "no-replay";
         exit: number;
         hint: string;
+        spec?: undefined;
+        steps?: undefined;
+        output?: undefined;
     } | {
-        output?: string | undefined;
         id: string;
-        status: "gone" | "shows";
+        status: "gone";
         exit: number;
         spec: string;
         steps: number;
         hint?: undefined;
+        output?: undefined;
+    } | {
+        id: string;
+        status: "shows" | "broken";
+        exit: number;
+        spec: string;
+        steps: number;
+        output: string;
+        hint?: undefined;
     }>;
+    /**
+     * The run folder may sit outside the package that has Playwright (a monorepo root, with pnpm's strict
+     * node_modules): give the replay folder the config's node_modules, so its specs' imports resolve.
+     */
+    private linkModules;
     /**
      * Is it fixed? With a replay spec, run it. Without, sweep the scenarios it showed in and look for it; gone only
      * if its pages were reached. Exit 0 gone, 1 still there, 2 not checked (or unknown id).
@@ -117,8 +133,16 @@ export declare class Agent {
         exit: number;
         by: "replay";
         spec: string;
-        output: string | undefined;
+        output: string;
         hint?: undefined;
+    } | {
+        id: string;
+        status: "not-checked";
+        exit: number;
+        by: "replay";
+        spec: string;
+        hint: string;
+        output: string;
     } | {
         id: string;
         status: "unknown";

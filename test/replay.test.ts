@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ddmin, shrink, specFor, type Step } from '../src/replay.js';
+import { ddmin, eyeOf, shrink, specFor, type Step } from '../src/replay.js';
 
 describe('shrinking a sequence of actions (ddmin)', () => {
   const needs = (...want: number[]) => async (xs: number[]) => want.every((w) => xs.includes(w));
@@ -37,7 +37,9 @@ describe('the replay spec', () => {
 
   it('is a plain Playwright test that replays the steps and fails while the problem is there', () => {
     const text = specFor({ id: 'ab12cd34ef', kind: 'covered', message: 'Resume polling is under aside#drawer', scenario: 'stale', steps, eyeImport: '../../eye.config.ts' });
-    expect(text).toContain("import eye from '../../eye.config.ts';");
+    // The eye may be the file's default export or a named one (export const eye = defineEye(...)).
+    expect(text).toContain("import * as eyeFile from '../../eye.config.ts';");
+    expect(text).toContain('const eye = eyeOf(eyeFile);');
     expect(text).toContain("test.describe.configure({ mode: 'serial' });");
     expect(text).toContain("scenario: 'stale'");
     expect(text).toContain("await at(page, { role: 'button', name: 'Resume polling', css: 'aside > button' }).click();");
@@ -51,7 +53,7 @@ describe('the replay spec', () => {
   });
 
   it('says where to fix the import when the eye file is not known', () => {
-    expect(specFor({ id: 'x', kind: 'k', message: 'm', scenario: 's', steps: [] })).toMatch(/import eye from '\.\/eye\.config';.*fix this path/);
+    expect(specFor({ id: 'x', kind: 'k', message: 'm', scenario: 's', steps: [] })).toMatch(/import \* as eyeFile from '\.\/eye\.config';.*fix this path/);
   });
 });
 
@@ -86,5 +88,14 @@ describe('shrink: tail first, in parallel', () => {
     expect(r.items).toEqual([2]);
     const never = await shrink([1, 2, 3], async () => false, { replays: 20, parallel: 1 });
     expect(never).toMatchObject({ reproduced: false, tries: 2 });
+  });
+});
+
+describe('eyeOf', () => {
+  const e = { name: 'x', theme: { ground: '#000' }, scenarios: [] };
+  it('takes the default export, or the one named export that is an eye', () => {
+    expect(eyeOf({ default: e })).toBe(e);
+    expect(eyeOf({ SCENARIOS: [], eye: e })).toBe(e);
+    expect(() => eyeOf({ other: 1 })).toThrow(/no eye/);
   });
 });

@@ -3,7 +3,7 @@ export { palette, parseColor, hsl, hueName } from './color.js';
 export { merge, record, findings, readJsonl, out, runDir, baselinesDir, stableId, placeOf, normalise } from './findings.js';
 export { compare, loadHistory, saveRun } from './history.js';
 export { factsFrom, countClaims, claimedAge_ms, successWords, DEFAULT_PASS_WORDS } from './facts.js';
-export { at, play, ddmin, specFor, reproduce } from './replay.js';
+export { at, play, ddmin, specFor, reproduce, eyeOf } from './replay.js';
 export { observe, inPageOptions, within, CAPTURE_MS } from './observe.js';
 export { keyboardWalk, monkey, openAndWait, rng } from './drive.js';
 export { freePort, launch, openUrl, startProcess, stopStrays } from './apps.js';

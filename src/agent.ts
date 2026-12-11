@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, symlinkSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import type { Merged } from './findings.js';
 import { placeOf } from './findings.js';
 import { inferStyle, styleYaml, type StyleScan } from './style.js';
@@ -108,8 +108,25 @@ export class Agent {
     const rec = this.read<Repro | null>(join('repro', `${id}.json`), null);
     const spec = join(this.dir(), 'repro', `${id}.spec.ts`);
     if (!rec?.reproduced || !existsSync(spec)) return { id, status: 'no-replay' as const, exit: 2, hint: 'No replay spec for this problem: only problems the monkey found get one. Use verify, which re-sweeps.' };
+    this.linkModules(join(this.dir(), 'repro'));
     const r = await this.run(['-c', join(this.dir(), 'repro'), `${id}.spec.ts`], {});
-    return { id, status: r.status === 0 ? ('gone' as const) : ('shows' as const), exit: 0, spec, steps: rec.steps, ...(r.status !== 0 ? { output: r.output.slice(-4000) } : {}) };
+    if (r.status === 0) return { id, status: 'gone' as const, exit: 0, spec, steps: rec.steps };
+    // Only the spec's own last line says the problem is there. A spec that did not load, or a step that no longer
+    // finds its control (the app changed), says nothing either way.
+    const status = /the problem is still there/.test(r.output) ? ('shows' as const) : ('broken' as const);
+    return { id, status, exit: status === 'shows' ? 1 : 2, spec, steps: rec.steps, output: r.output.slice(-4000) };
+  }
+
+  /**
+   * The run folder may sit outside the package that has Playwright (a monorepo root, with pnpm's strict
+   * node_modules): give the replay folder the config's node_modules, so its specs' imports resolve.
+   */
+  private linkModules(repro: string) {
+    const has = (d: string) => existsSync(join(d, 'node_modules', '@playwright', 'test'));
+    const up = (from: string) => { for (let d = resolve(from); ; d = dirname(d)) { if (has(d)) return d; if (dirname(d) === d) return undefined; } };
+    if (up(repro) || existsSync(join(repro, 'node_modules'))) return;
+    const home = up(dirname(resolve(this.o.config)));
+    if (home) try { symlinkSync(join(home, 'node_modules'), join(repro, 'node_modules'), 'dir'); } catch { /* the replay will say it could not load */ }
   }
 
   /**
@@ -121,6 +138,7 @@ export class Agent {
     const rep = await this.replay(id);
     if (rep.status === 'gone') return { id, status: 'gone' as const, exit: 0, by: 'replay' as const, spec: rep.spec };
     if (rep.status === 'shows') return { id, status: 'still' as const, exit: 1, by: 'replay' as const, spec: rep.spec, output: rep.output };
+    if (rep.status === 'broken') return { id, status: 'not-checked' as const, exit: 2, by: 'replay' as const, spec: rep.spec, hint: 'The replay did not run to its check (it did not load, or a step no longer finds its control). Sweep again, or read the output.', output: rep.output };
     if (!before) return { id, status: 'unknown' as const, exit: 2, hint: 'No such problem in the last run.' };
     const s = await this.sweep({ scenarios: before.scenarios, noShrink: true });
     if (s.exit === 2) return { id, status: 'not-checked' as const, exit: 2, by: 'sweep' as const, hint: 'The sweep broke.', output: s.output };

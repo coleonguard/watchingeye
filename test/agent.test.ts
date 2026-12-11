@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -21,9 +21,9 @@ function fixture() {
 }
 
 /** A runner that records what it was asked and answers with a fixed exit status. */
-const runner = (status: number, after?: () => void) => {
+const runner = (status: number, after?: () => void, output = '') => {
   const calls: { args: string[]; env: Record<string, string> }[] = [];
-  const run: Runner = async (args, env) => { calls.push({ args, env }); after?.(); return { status, output: '' }; };
+  const run: Runner = async (args, env) => { calls.push({ args, env }); after?.(); return { status, output }; };
   return { run, calls };
 };
 
@@ -49,7 +49,26 @@ describe('agent verbs', () => {
     const pass = runner(0);
     expect(await new Agent({ out, config: 'pw.config.ts' }, pass.run).verify('aaa')).toMatchObject({ status: 'gone', exit: 0, by: 'replay' });
     expect(pass.calls[0]!.args).toEqual(['-c', join(out, 'run', 'repro'), 'aaa.spec.ts']);
-    expect(await new Agent({ out, config: 'pw.config.ts' }, runner(1).run).verify('aaa')).toMatchObject({ status: 'still', exit: 1 });
+    expect(await new Agent({ out, config: 'pw.config.ts' }, runner(1, undefined, 'Error: the problem is still there: covered').run).verify('aaa')).toMatchObject({ status: 'still', exit: 1 });
+  });
+
+  it('verify: a replay that cannot load, or whose step no longer finds its control, is not a verdict (2)', async () => {
+    const out = fixture();
+    const load = "Error: Cannot find package '@playwright/test' imported from /x/repro/aaa.spec.ts\nError: No tests found.";
+    expect(await new Agent({ out, config: 'pw.config.ts' }, runner(1, undefined, load).run).verify('aaa')).toMatchObject({ status: 'not-checked', exit: 2, by: 'replay' });
+    const drift = 'locator.click: Timeout 5000ms exceeded.\n  waiting for getByRole(\'button\', { name: \'Save\' })';
+    expect(await new Agent({ out, config: 'pw.config.ts' }, runner(1, undefined, drift).run).verify('aaa')).toMatchObject({ status: 'not-checked', exit: 2 });
+  });
+
+  it('replay specs find @playwright/test and watchingeye where the config does (a run folder outside the package)', async () => {
+    const out = fixture();
+    const pkg = mkdtempSync(join(tmpdir(), 'eye-pkg-'));
+    mkdirSync(join(pkg, 'node_modules', '@playwright', 'test'), { recursive: true });
+    writeFileSync(join(pkg, 'node_modules', '@playwright', 'test', 'package.json'), '{"name":"@playwright/test"}');
+    await new Agent({ out, config: join(pkg, 'pw.config.ts') }, runner(0).run).replay('aaa');
+    const link = join(out, 'run', 'repro', 'node_modules');
+    expect(existsSync(join(link, '@playwright', 'test', 'package.json'))).toBe(true);
+    expect(realpathSync(link)).toBe(realpathSync(join(pkg, 'node_modules')));
   });
 
   it('verify without a spec: sweeps the scenarios it showed in, then gone only if its pages were reached', async () => {

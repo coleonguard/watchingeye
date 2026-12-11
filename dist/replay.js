@@ -158,16 +158,26 @@ function line(s) {
         case 'goto': return `await page.goto(new URL(${q(s.url)}, page.url()).href);`;
     }
 }
+/** The eye in an eye file's exports: its default, or the one named export that is an eye. */
+export function eyeOf(m) {
+    const isEye = (x) => !!x && typeof x === 'object' && 'scenarios' in x && 'theme' in x;
+    const e = isEye(m.default) ? m.default : Object.values(m).find(isEye);
+    if (!e)
+        throw new Error('eyeOf: no eye in this file (export defineEye(...) as default, or by name)');
+    return e;
+}
 /** A Playwright spec that replays the steps in a fresh app and fails while the problem (by stable id) is there. */
 export function specFor(o) {
-    const imp = o.eyeImport ? `import eye from ${q(o.eyeImport)};` : `import eye from './eye.config'; // fix this path: the file that exports your defineEye(...)`;
+    const imp = o.eyeImport ? `import * as eyeFile from ${q(o.eyeImport)};` : `import * as eyeFile from './eye.config'; // fix this path: the file that exports your defineEye(...)`;
     const one = o.message.replace(/\s+/g, ' ').slice(0, 200);
     return [
         `// watchingeye replay of ${o.id}, found by the monkey${o.from !== undefined ? ` (${o.from} steps, shrunk to ${o.steps.length}${o.replays ? ` in ${o.replays} replays` : ''})` : ''}.`,
         `// It fails while the problem is there. Copy it into your tests as the regression test.`,
         `import { test } from '@playwright/test';`,
-        `import { at, reproduce${o.steps.some((x) => x.op === 'undo') ? ', snap' : ''} } from 'watchingeye';`,
+        `import { at, eyeOf, reproduce${o.steps.some((x) => x.op === 'undo') ? ', snap' : ''} } from 'watchingeye';`,
         imp,
+        '',
+        'const eye = eyeOf(eyeFile);',
         '',
         `test.describe.configure({ mode: 'serial' });`,
         '',

@@ -3,7 +3,7 @@ export { palette, parseColor, hsl, hueName, type Palette, type Rgb } from './col
 export { type Finding, type Merged, type Severity, type StateRecord, merge, record, findings, readJsonl, out, runDir, baselinesDir, stableId, placeOf, normalise } from './findings.js';
 export { compare, loadHistory, saveRun, type Diff, type RunRecord } from './history.js';
 export { factsFrom, countClaims, claimedAge_ms, successWords, DEFAULT_PASS_WORDS, type Fact, type Verdict, type CountClaim } from './facts.js';
-export { at, play, ddmin, specFor, reproduce, type Step, type Target } from './replay.js';
+export { at, play, ddmin, specFor, reproduce, eyeOf, type Step, type Target } from './replay.js';
 export { observe, inPageOptions, within, CAPTURE_MS, type ObserveOptions, type Observer, type Looks } from './observe.js';
 export { keyboardWalk, monkey, openAndWait, rng, type MonkeyOptions } from './drive.js';
 export { freePort, launch, openUrl, startProcess, stopStrays, type StartProcessOptions } from './apps.js';
