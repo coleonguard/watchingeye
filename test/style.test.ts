@@ -77,4 +77,50 @@ describe('style spec', () => {
     expect(d.spec.colors?.surfaces).toEqual(['#16181B']);
     expect(d.outliers).toEqual(['font-size 15px (1× at span)', 'spacing 7px (1× at i)']);
   });
+
+  it('infers from a real app\'s shape (Copperline): colours merged across screens, one family per name, |negative| spacing, zero not swamping, pills', () => {
+    const screen = (): StyleScan => ({
+      size: { '13px': { count: 40, selector: 'p' } }, weight: { '400': { count: 40, selector: 'p' } },
+      family: { 'Inter, system-ui, sans-serif': { count: 30, selector: 'p' }, '"Inter", sans-serif': { count: 10, selector: 'button' } },
+      space: { '0px': { count: 900, selector: 'div' }, '22px': { count: 3, selector: 'aside' }, '-22px': { count: 2, selector: 'div.bleed' }, '8px': { count: 30, selector: 'li' } },
+      radius: { '0px': { count: 900, selector: 'div' }, '6px': { count: 10, selector: 'button' }, '999px': { count: 2, selector: 'span.chip' }, '9999px': { count: 1, selector: 'span.pill' } },
+    });
+    // One colour list per screen, as the scan writes them: the same colour on every screen.
+    const perScreen = [
+      { value: 'rgb(125, 130, 138)', prop: 'color', count: 42 }, { value: 'rgb(236, 236, 236)', prop: 'color', count: 19 },
+      { value: 'rgb(22, 24, 27)', prop: 'border', count: 8 }, { value: 'rgb(122, 203, 152)', prop: 'background', count: 6 },
+      { value: 'rgb(229, 103, 95)', prop: 'color', count: 4 }, { value: 'rgb(90, 95, 102)', prop: 'color', count: 2 },
+    ];
+    const d = inferStyle(Array.from({ length: 25 }, screen), { ground: '#08090A', colors: Array.from({ length: 25 }, () => perScreen).flat() });
+    expect(d.spec.colors?.text).toEqual(['#7D828A', '#ECECEC', '#5A5F66']);
+    expect(d.spec.colors?.accents).toEqual({ green: '#7ACB98', red: '#E5675F' });
+    expect(d.spec.type?.families).toEqual(['Inter']);
+    expect(d.spec.space).toEqual([0, 8, 22]);
+    expect(d.spec.radii).toEqual([0, 6, 999]);
+    expect(d.outliers).toEqual([]);
+    // A pill is any radius from 100px up: 9999px is on a scale that has 999.
+    const found: string[] = [];
+    checkStyle(screen(), d.spec, (f) => found.push(f.message));
+    expect(found).toEqual([]);
+  });
+
+  it('keeps what is deliberate though rare: layout spacing on most screens, pills; and the eye\'s declared colours', () => {
+    const screen = (i: number): StyleScan => ({
+      size: { '13px': { count: 40, selector: 'p' } }, weight: {}, family: {},
+      // 32px: the page padding, once a screen. 7px: one stray value on one screen.
+      space: { '8px': { count: 300, selector: 'li' }, '32px': { count: 1, selector: 'main' }, ...(i === 0 ? { '7px': { count: 3, selector: 'i.odd' } } : {}) },
+      radius: { '6px': { count: 50, selector: 'button' }, ...(i === 0 ? { '999px': { count: 2, selector: 'span.chip' } } : {}) },
+    });
+    const d = inferStyle(Array.from({ length: 25 }, (_, i) => screen(i)), {
+      ground: '#08090A', colors: [{ value: 'rgb(122, 203, 152)', prop: 'background', count: 50 }],
+      accents: { pass: '#7ACB98', fail: '#E5675F' }, forbidden: ['purple'],
+    });
+    expect(d.spec.space).toEqual([0, 8, 32]);
+    expect(d.spec.radii).toEqual([0, 6, 999]);
+    expect(d.outliers).toEqual(['spacing 7px (3× at i.odd)']);
+    // The eye's own names for its colours win; a colour seen that it does not name is added by hue.
+    expect(d.spec.colors?.accents).toEqual({ pass: '#7ACB98', fail: '#E5675F' });
+    expect(d.spec.colors?.forbidden).toEqual(['purple']);
+  });
 });
+

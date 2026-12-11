@@ -151,6 +151,8 @@ export function themeOf(spec: StyleSpec): Theme {
 const px = (v: string) => Math.abs(parseFloat(v));
 const onScale = (v: number, scale: number[]) => v === 0 || scale.some((s) => Math.abs(s - v) < 0.25);
 const firstFamily = (f: string) => f.split(',')[0]!.trim().replace(/^["']|["']$/g, '');
+/** A corner radius, any pill (100px and up) as 999. */
+const radiusPx = (v: string) => (px(v) >= 100 ? 999 : px(v));
 
 /** Report what a screen uses that the spec does not declare: one finding per value. */
 export function checkStyle(scan: StyleScan, spec: StyleSpec, add: (f: { source: string; kind: string; severity: 'medium' | 'low'; selector: string; message: string }) => void) {
@@ -164,7 +166,7 @@ export function checkStyle(scan: StyleScan, spec: StyleSpec, add: (f: { source: 
     for (const [v, u] of Object.entries(scan.family)) if (!ok.has(firstFamily(v).toLowerCase())) add({ source: 'style', kind: 'off-family', severity: 'medium', selector: u.selector, message: `font family ${firstFamily(v)} is not one of the families (${list(t.families)}); ${n(u.count)}` });
   }
   if (spec.space?.length) for (const [v, u] of Object.entries(scan.space)) if (!onScale(px(v), spec.space)) add({ source: 'style', kind: 'off-scale-space', severity: 'low', selector: u.selector, message: `spacing ${v} is not on the spacing scale (${list(spec.space)}); ${n(u.count)}` });
-  if (spec.radii?.length) for (const [v, u] of Object.entries(scan.radius)) if (!onScale(px(v), spec.radii)) add({ source: 'style', kind: 'off-scale-radius', severity: 'low', selector: u.selector, message: `corner radius ${v} is not on the radius scale (${list(spec.radii)}); ${n(u.count)}` });
+  if (spec.radii?.length) for (const [v, u] of Object.entries(scan.radius)) if (!onScale(radiusPx(v), spec.radii.map((r) => (r >= 100 ? 999 : r)))) add({ source: 'style', kind: 'off-scale-radius', severity: 'low', selector: u.selector, message: `corner radius ${v} is not on the radius scale (${list(spec.radii)}); ${n(u.count)}` });
 }
 
 // ---- Inference ----
@@ -175,22 +177,34 @@ const hex = (css: string) => { const c = parseColor(css); return c ? `#${[c.r, c
  * A draft spec from what an app actually uses: values used often enough (2% of uses, and more than once) make
  * the scales; the rest are outliers, listed for a person to decide on.
  */
-export function inferStyle(scans: StyleScan[], seen: { ground: string; colors: { value: string; prop: string; count: number }[] }) {
-  const merged = {} as StyleScan;
+export function inferStyle(scans: StyleScan[], seen: { ground: string; colors: { value: string; prop: string; count: number }[]; accents?: Record<string, string>; forbidden?: string[] }) {
+  // One value per thing a person would write: a family by its first name, spacing by size (a -20px bleed is the
+  // 20px step), any pill radius as 999.
+  const norm = { size: (v: string) => v, weight: (v: string) => v, family: firstFamily, space: (v: string) => `${px(v)}px`, radius: (v: string) => `${radiusPx(v)}px` };
+  const merged = {} as Record<keyof StyleScan, Record<string, { count: number; selector: string; screens: number }>>;
   for (const k of ['size', 'weight', 'family', 'space', 'radius'] as const) {
     merged[k] = {};
-    for (const s of scans) for (const [v, u] of Object.entries(s[k] ?? {})) {
-      const m = merged[k][v];
-      if (m) m.count += u.count; else merged[k][v] = { ...u };
+    for (const s of scans) {
+      const here = new Set<string>();
+      for (const [raw, u] of Object.entries(s[k] ?? {})) {
+        const v = norm[k](raw);
+        const m = merged[k][v];
+        if (m) m.count += u.count; else merged[k][v] = { ...u, screens: 0 };
+        if (!here.has(v)) { here.add(v); merged[k][v]!.screens++; }
+      }
     }
   }
+  // Used on many screens, however few elements (a page's own padding), or a pill: deliberate.
+  const everywhere = (u: { screens: number }) => u.screens >= 3 && u.screens >= scans.length * 0.2;
   const outliers: string[] = [];
   const names = { size: 'font-size', weight: 'font-weight', family: 'font family', space: 'spacing', radius: 'corner radius' } as const;
   const keep = (k: keyof StyleScan) => {
-    const total = Object.values(merged[k]).reduce((a, u) => a + u.count, 0);
+    // Zero is on every scale and on nearly every element: it does not count toward how common the rest are.
+    const total = Object.entries(merged[k]).reduce((a, [v, u]) => a + (px(v) === 0 && (k === 'space' || k === 'radius') ? 0 : u.count), 0);
     const kept: string[] = [];
     for (const [v, u] of Object.entries(merged[k]).sort((a, b) => b[1].count - a[1].count)) {
-      if (u.count >= 2 && u.count >= total * 0.02) kept.push(v);
+      if ((k === 'space' || k === 'radius') && px(v) === 0) continue;
+      if (u.count >= 2 && (u.count >= total * 0.02 || everywhere(u) || (k === 'radius' && radiusPx(v) === 999))) kept.push(v);
       else outliers.push(`${names[k]} ${v} (${u.count}× at ${u.selector})`);
     }
     return kept;
@@ -198,24 +212,34 @@ export function inferStyle(scans: StyleScan[], seen: { ground: string; colors: {
   const nums = (vs: string[], zero = false) => [...new Set([...(zero ? [0] : []), ...vs.map((v) => Math.round(px(v) * 100) / 100)])].sort((a, b) => a - b);
   const sizes = nums(keep('size'));
   const weights = nums(keep('weight'));
-  const families = keep('family').map(firstFamily);
+  const families = keep('family');
   const space = nums(keep('space'), true);
   const radii = nums(keep('radius'), true);
-  // Colours: greys split into text (color) and surfaces (backgrounds); saturated ones are accents, by hue.
-  const total = seen.colors.reduce((a, c) => a + c.count, 0);
-  const text: string[] = [], surfaces: string[] = [], accents: Record<string, string> = {};
+  // Colours: greys split into text (color) and surfaces (backgrounds); saturated ones are accents, by hue. Each
+  // screen lists its own: merge them first, or a colour on every screen looks rare on each.
+  const byColour = new Map<string, { value: string; prop: string; count: number }>();
+  for (const c of seen.colors) {
+    const key = `${hex(c.value) ?? c.value} ${c.prop === 'color' ? 'color' : 'other'}`;
+    const m = byColour.get(key);
+    if (m) m.count += c.count; else byColour.set(key, { ...c });
+  }
+  const colours = [...byColour.values()];
+  const total = colours.reduce((a, c) => a + c.count, 0);
+  // The eye's own names for its colours come first; a saturated colour seen that it does not name is added by hue.
+  const text: string[] = [], surfaces: string[] = [], accents: Record<string, string> = { ...(seen.accents ?? {}) };
+  const named = new Set(Object.values(accents).map((v) => hex(v) ?? v));
   const ground = hex(seen.ground) ?? seen.ground;
-  for (const c of [...seen.colors].sort((a, b) => b.count - a.count)) {
+  for (const c of colours.sort((a, b) => b.count - a.count)) {
     const h = hex(c.value); const rgb = parseColor(c.value);
     if (!h || !rgb || c.count < total * 0.02) continue;
     const { h: hue, s } = hsl(rgb);
     const chroma = (Math.max(rgb.r, rgb.g, rgb.b) - Math.min(rgb.r, rgb.g, rgb.b)) / 255;
-    if (s >= GREY_S && chroma >= GREY_CHROMA) { const name = hueName(hue); if (!accents[name]) accents[name] = h; }
+    if (s >= GREY_S && chroma >= GREY_CHROMA) { const name = hueName(hue); if (!named.has(h) && !accents[name]) { accents[name] = h; named.add(h); } }
     else if (c.prop === 'color') { if (!text.includes(h)) text.push(h); }
     else if (h !== ground && !surfaces.includes(h)) surfaces.push(h);
   }
   const spec: StyleSpec = {
-    colors: { ground, ...(surfaces.length ? { surfaces } : {}), ...(text.length ? { text } : {}), accents },
+    colors: { ground, ...(surfaces.length ? { surfaces } : {}), ...(text.length ? { text } : {}), accents, ...(seen.forbidden?.length ? { forbidden: seen.forbidden } : {}) },
     type: { families, sizes, weights },
     space,
     radii,

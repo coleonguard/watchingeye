@@ -104,7 +104,7 @@ export class Agent {
         const rows = existsSync(p) ? readFileSync(p, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
         if (!rows.length)
             return { exit: 2, hint: 'No screens were measured: did the route sweep run?', output: s.output };
-        const d = inferStyle(rows.map((r) => r.scan), { ground: rows[0].ground, colors: rows.flatMap((r) => r.colors) });
+        const d = inferStyle(rows.map((r) => r.scan), { ground: rows[0].ground, accents: rows[0].accents, forbidden: rows[0].forbidden, colors: rows.flatMap((r) => r.colors) });
         const notes = [
             `Inferred by watchingeye from ${rows.length} screens. Edit it, then name it style.yaml and give it to defineEye({ style }).`,
             'Rare values were left off the scales. Keep the ones that are deliberate; the rest are what to fix:',

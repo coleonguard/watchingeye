@@ -59,6 +59,8 @@ export declare function inferStyle(scans: StyleScan[], seen: {
         prop: string;
         count: number;
     }[];
+    accents?: Record<string, string>;
+    forbidden?: string[];
 }): {
     spec: StyleSpec;
     outliers: string[];

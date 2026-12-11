@@ -236,7 +236,7 @@ async function capture(page, sig, ctx, add, pre) {
         checkStyle(m.style, looks.style, (f) => add({ ...at, ...f }));
     if (m.style && flag('WATCHINGEYE_STYLE_SCAN')) {
         mkdirSync(runDir(), { recursive: true });
-        appendFileSync(join(runDir(), 'style.jsonl'), `${JSON.stringify({ url: scrub(page.url(), secrets), ground: looks.theme.ground, scan: m.style, colors: m.colors.map((c) => ({ value: c.value, prop: c.prop, count: c.count })) })}\n`);
+        appendFileSync(join(runDir(), 'style.jsonl'), `${JSON.stringify({ url: scrub(page.url(), secrets), ground: looks.theme.ground, accents: looks.theme.accents, forbidden: looks.theme.forbidden, scan: m.style, colors: m.colors.map((c) => ({ value: c.value, prop: c.prop, count: c.count })) })}\n`);
     }
     // Elements already reported for their colour are masked from the pixel scan: it is for colours the DOM does not
     // explain (canvases, images), and anti-aliased edges of reported text would only invent other hues.
