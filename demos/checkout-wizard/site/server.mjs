@@ -30,7 +30,7 @@ const STEPS = [['/cart', 'Cart'], ['/address', 'Address'], ['/payment', 'Payment
 
 const CSS = `
   * { box-sizing: border-box; }
-  body { margin: 0; background: #FAFAFA; color: #1F2328; font: 15px/1.4 system-ui, -apple-system, sans-serif; }
+  body { margin: 0; background: #FAFAFA; color: #1F2328; font: 15px/1.4 Arial, "Liberation Sans", sans-serif; }
   header { display: flex; align-items: center; gap: 24px; padding: 12px 24px; border-bottom: 1px solid #D0D7DE; background: #FFFFFF; }
   header .brand { font-weight: 700; }
   nav ol { display: flex; gap: 16px; margin: 0; padding: 0; list-style: none; }

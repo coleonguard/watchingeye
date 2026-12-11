@@ -100,7 +100,7 @@ const CSS = `
           --link: #58A6FF; --ok: #3FB950; --warn: #D29922; }
   * { box-sizing: border-box; }
   html { background: var(--ground); }
-  body { margin: 0; background: var(--ground); color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { margin: 0; background: var(--ground); color: var(--text); font: 16px/1.6 Arial, "Liberation Sans", sans-serif; }
   a { color: var(--link); }
   a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
   header.top { position: sticky; top: 0; z-index: 10; height: 56px; display: flex; align-items: center; gap: 24px;

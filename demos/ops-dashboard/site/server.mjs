@@ -34,7 +34,7 @@ seed('healthy');
 const css = `
   :root { --ground: #0F1115; --panel: #171A20; --line: #262A33; --text: #E6E8EB; --muted: #9BA1AB; --pass: #4CC38A; --fail: #E5484D; --unknown: #8B8F98; }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--ground); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  body { margin: 0; background: var(--ground); color: var(--text); font: 14px/1.4 Arial, "Liberation Sans", sans-serif; }
   header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
   header h1 { font-size: 16px; margin: 0; }
   #summary { font-weight: 600; }

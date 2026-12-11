@@ -1,6 +1,6 @@
 :root { --ground: #111317; --panel: #191C21; --line: #2A2E35; --text: #E6E8EB; --muted: #9AA0A8; --pass: #5FBF86; --fail: #E06C5F; --info: #6EA8FE; }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--ground); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+body { margin: 0; background: var(--ground); color: var(--text); font: 14px/1.4 Arial, "Liberation Sans", sans-serif; }
 a { color: var(--info); }
 :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 button, select, textarea { font: inherit; color: var(--text); background: #20242A; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; min-height: 28px; }

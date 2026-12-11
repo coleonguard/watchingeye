@@ -103,7 +103,7 @@ function drawBurndown(b) {
   const g = cv.getContext('2d');
   g.clearRect(0, 0, cv.width, cv.height);
   g.fillStyle = '#9AA0A8';
-  g.font = '11px system-ui';
+  g.font = '11px Arial, "Liberation Sans", sans-serif';
   g.fillText('Burndown', 10, 16);
   if (!b) return;
   const total = b.columns.reduce((n, c) => n + c.cards.reduce((s, k) => s + k.points, 0), 0) || 1;
