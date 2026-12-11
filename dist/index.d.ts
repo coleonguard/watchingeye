@@ -10,7 +10,7 @@ export { freePort, launch, openUrl, startProcess, stopStrays, type StartProcessO
 export { fromQa, qaNoise, runQaAgent, runExplorbot, qaAgentBin, explorbotBin, type QaFinding } from './crawlers.js';
 export { sweep, routes, monkeys, crawl, KINDS, tag, type Kind, type ReproRecord } from './sweeps.js';
 export { selftest, plantedColour } from './selftest.js';
-export { watchFixture } from './fixture.js';
+export { watchFixture, type EyeFixtures } from './fixture.js';
 export { sweepConfig, type SweepConfigOptions } from './playwright.js';
 export { report, summarise } from './reporter.js';
 export { Prober, snap, textDiff, type ProbeOptions, type Snap } from './probes.js';
