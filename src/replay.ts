@@ -183,8 +183,10 @@ export function specFor(o: { id: string; kind: string; message: string; scenario
     `test(${q(`${o.kind} ${o.id} does not come back`)}, async ({ page }) => {`,
     `  const eye_ = await reproduce(page, eye, { scenario: ${q(o.scenario)} });`,
     `  // ${o.kind}: ${one}`,
+    // The screen before an undo, to compare with after it: declared once, set before each undo.
+    ...(o.steps.some((x) => x.op === 'undo') ? ['  let before: NonNullable<Awaited<ReturnType<typeof snap>>>;'] : []),
     // A reload checks the change the step before it made: the probe looks at the screen between steps.
-    ...o.steps.flatMap((s, i) => [...(o.steps[i + 1]?.op === 'undo' ? ['  const before = (await snap(page))!;'] : []), ...(o.steps.some((x) => x.op === 'reload') ? ['  await eye_.probe.look();'] : []), `  ${line(s)}${o.slow ? ' await page.waitForTimeout(600);' : ''}`]),
+    ...o.steps.flatMap((s, i) => [...(o.steps[i + 1]?.op === 'undo' ? ['  before = (await snap(page))!;'] : []), ...(o.steps.some((x) => x.op === 'reload') ? ['  await eye_.probe.look();'] : []), `  ${line(s)}${o.slow ? ' await page.waitForTimeout(600);' : ''}`]),
     ...(o.slow ? ['  // It showed only at a slow pace: it needs time between steps.', '  await page.waitForTimeout(1500);'] : []),
     `  await eye_.expectNo(${q(o.id)});`,
     '});',

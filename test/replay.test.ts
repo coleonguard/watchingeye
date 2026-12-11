@@ -99,3 +99,12 @@ describe('eyeOf', () => {
     expect(() => eyeOf({ other: 1 })).toThrow(/no eye/);
   });
 });
+
+describe('undo steps', () => {
+  it('declare the screen before them once, so a spec with two undos still compiles', () => {
+    const undo: Step = { op: 'undo', target: { role: 'button', name: 'Undo' } };
+    const text = specFor({ id: 'x', kind: 'undo-differs', message: 'm', scenario: 's', steps: [{ op: 'press', key: 'Tab' }, undo, { op: 'press', key: 'Escape' }, undo], eyeImport: './e.ts' });
+    expect(text.match(/\b(const|let) before\b/g)).toEqual(['let before']);
+    expect(text.match(/ before = \(await snap\(page\)\)!;/g)).toHaveLength(2);
+  });
+});

@@ -34,9 +34,13 @@ export async function keyboardWalk(page: Page, base: Pick<Finding, 'scenario' | 
       const st = getComputedStyle(el);
       // A focus mark is anything that changes when focus leaves: outline, shadow, border or background, on the
       // element or the two boxes around it (a field often marks its wrapper with :focus-within).
-      const look = () => [el, el.parentElement, el.parentElement?.parentElement].map((e) => { if (!e) return ''; const s = getComputedStyle(e); return [s.outlineStyle, s.outlineWidth, s.outlineColor, s.boxShadow, s.borderColor, s.backgroundColor].join(';'); }).join('|');
+      // An SVG control draws its mark inside itself (a stroke on a child, a child that grows): its first few
+      // descendants' paint counts too.
+      const inside = [...el.querySelectorAll('*')].slice(0, 12);
+      const look = () => [el, el.parentElement, el.parentElement?.parentElement].map((e) => { if (!e) return ''; const s = getComputedStyle(e); return [s.outlineStyle, s.outlineWidth, s.outlineColor, s.boxShadow, s.borderColor, s.backgroundColor].join(';'); }).join('|')
+        + '|' + inside.map((e) => { const s = getComputedStyle(e); return [s.outlineStyle, s.boxShadow, s.stroke, s.strokeWidth, s.fill, s.transform].join(';'); }).join('|');
       // Transitions would hide the change for a moment: switch them off while comparing.
-      const boxes = [el, el.parentElement, el.parentElement?.parentElement].filter((e): e is HTMLElement => !!e);
+      const boxes = [el, el.parentElement, el.parentElement?.parentElement, ...inside].filter((e): e is HTMLElement => !!e);
       const saved = boxes.map((e) => e.style.transition);
       boxes.forEach((e) => { e.style.transition = 'none'; });
       const on = look();
