@@ -21,6 +21,11 @@ export type ProbeOptions = {
   undo?: boolean;
   /** Controls (by their words) the monkey double-clicks to check they submit once. Pressed even if `avoid` matches. Off by default. */
   submit?: RegExp;
+  /**
+   * Writes that are not saves, matched against "METHOD url body": telling others what the person is looking at,
+   * telemetry. They do not make the next reload a check that a change was saved.
+   */
+  notSaves?: RegExp;
 };
 
 /** What a screen holds, for comparing across an action: its words, field values, items and focus. */
@@ -100,13 +105,28 @@ const list = (xs: string[]) => xs.slice(0, 4).map((x) => `"${x.slice(0, 40)}"`).
 export class Prober {
   private writes = 0;
   private recent: { key: string; at: number; ok?: boolean }[] = [];
+  /** Data requests (fetch, XHR) not answered yet. */
+  private pending = new Set<Request>();
+
+  /** Writes that are not saves (ProbeOptions.notSaves): not counted by writeCount. */
+  notSaves?: RegExp;
 
   /** Set by whoever observes the page: a reload waits for its checks, so it never pulls the page from under one. */
   idle: () => Promise<void> = async () => undefined;
 
   constructor(private page: Page, private report: Report, private ready: () => Promise<void>, private secrets: string[] = ['token']) {
     const isWrite = (r: Request) => !/^(GET|HEAD|OPTIONS)$/.test(r.method()) && ['fetch', 'xhr', 'document'].includes(r.resourceType());
-    page.on('request', (r) => { if (isWrite(r)) { this.writes++; this.recent.push({ key: `${r.method()} ${r.url()} ${r.postData() ?? ''}`, at: Date.now() }); } });
+    const isData = (r: Request) => ['fetch', 'xhr'].includes(r.resourceType());
+    page.on('request', (r) => { if (isData(r)) this.pending.add(r); });
+    const done = (r: Request) => { this.pending.delete(r); };
+    page.on('requestfinished', done);
+    page.on('requestfailed', done);
+    page.on('request', (r) => {
+      if (!isWrite(r)) return;
+      const key = `${r.method()} ${r.url()} ${r.postData() ?? ''}`;
+      if (!this.notSaves?.test(key)) this.writes++;
+      this.recent.push({ key, at: Date.now() });
+    });
     page.on('requestfinished', async (r) => {
       if (!isWrite(r)) return;
       const ok = ((await r.response().catch(() => null))?.status() ?? 0) < 400;
@@ -170,8 +190,20 @@ export class Prober {
     this.report({ at: Date.now(), source: 'probe', kind: 'reload-differs', severity: 'high', url: this.where(), message: `A reload undoes the last change on this page${why ? ` (${why})` : ''}: ${parts}. The screen showed a change that was not saved`, extra: { lost, back } });
   }
 
+  /** Whether every data request has been answered, waiting up to `ms`. */
+  private async quiet(ms: number): Promise<boolean> {
+    const end = Date.now() + ms;
+    while (this.pending.size && Date.now() < end) await this.page.waitForTimeout(50);
+    if (this.pending.size) return false;
+    await this.page.waitForTimeout(50);
+    return true;
+  }
+
   /** Drag and count: an item moved is neither lost nor copied. */
   async drag(from: Locator, to: Locator, selector: string) {
+    // A load already on its way (a board that answers late) would redraw the list mid-count: let it land first,
+    // and if it does not, do not count.
+    if (!(await this.quiet(1500))) { await from.dragTo(to, { timeout: 2000 }); return; }
     const before = await snap(this.page);
     await from.dragTo(to, { timeout: 2000 });
     await this.page.waitForTimeout(300);

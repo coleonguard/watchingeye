@@ -72,6 +72,10 @@ export class Prober {
     secrets;
     writes = 0;
     recent = [];
+    /** Data requests (fetch, XHR) not answered yet. */
+    pending = new Set();
+    /** Writes that are not saves (ProbeOptions.notSaves): not counted by writeCount. */
+    notSaves;
     /** Set by whoever observes the page: a reload waits for its checks, so it never pulls the page from under one. */
     idle = async () => undefined;
     constructor(page, report, ready, secrets = ['token']) {
@@ -80,10 +84,20 @@ export class Prober {
         this.ready = ready;
         this.secrets = secrets;
         const isWrite = (r) => !/^(GET|HEAD|OPTIONS)$/.test(r.method()) && ['fetch', 'xhr', 'document'].includes(r.resourceType());
-        page.on('request', (r) => { if (isWrite(r)) {
-            this.writes++;
-            this.recent.push({ key: `${r.method()} ${r.url()} ${r.postData() ?? ''}`, at: Date.now() });
-        } });
+        const isData = (r) => ['fetch', 'xhr'].includes(r.resourceType());
+        page.on('request', (r) => { if (isData(r))
+            this.pending.add(r); });
+        const done = (r) => { this.pending.delete(r); };
+        page.on('requestfinished', done);
+        page.on('requestfailed', done);
+        page.on('request', (r) => {
+            if (!isWrite(r))
+                return;
+            const key = `${r.method()} ${r.url()} ${r.postData() ?? ''}`;
+            if (!this.notSaves?.test(key))
+                this.writes++;
+            this.recent.push({ key, at: Date.now() });
+        });
         page.on('requestfinished', async (r) => {
             if (!isWrite(r))
                 return;
@@ -154,8 +168,24 @@ export class Prober {
         const parts = [lost.length ? `added and then lost: ${list(lost)}` : '', back.length ? `removed and then back: ${list(back)}` : ''].filter(Boolean).join('; ');
         this.report({ at: Date.now(), source: 'probe', kind: 'reload-differs', severity: 'high', url: this.where(), message: `A reload undoes the last change on this page${why ? ` (${why})` : ''}: ${parts}. The screen showed a change that was not saved`, extra: { lost, back } });
     }
+    /** Whether every data request has been answered, waiting up to `ms`. */
+    async quiet(ms) {
+        const end = Date.now() + ms;
+        while (this.pending.size && Date.now() < end)
+            await this.page.waitForTimeout(50);
+        if (this.pending.size)
+            return false;
+        await this.page.waitForTimeout(50);
+        return true;
+    }
     /** Drag and count: an item moved is neither lost nor copied. */
     async drag(from, to, selector) {
+        // A load already on its way (a board that answers late) would redraw the list mid-count: let it land first,
+        // and if it does not, do not count.
+        if (!(await this.quiet(1500))) {
+            await from.dragTo(to, { timeout: 2000 });
+            return;
+        }
         const before = await snap(this.page);
         await from.dragTo(to, { timeout: 2000 });
         await this.page.waitForTimeout(300);

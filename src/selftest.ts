@@ -529,6 +529,69 @@ export function selftest<A extends App, S extends Scenario<A>>(eye: Eye<A, S> | 
     expect(await run('http://127.0.0.1:9/anim?never=1')).toEqual(['focus-lost']);
   });
 
+  test('a list a slow load redraws during a drag is not a copied item; a drop that copies still is', async ({ page: p }) => {
+    const html = page(`<h1>Board</h1><ul id="a" class="list"><li class="card" draggable="true">One</li></ul><ul id="b" class="list"></ul>
+      <button id="switch">Other board</button>
+      <script>
+        const copy = location.search.includes('copy');
+        let dragged = null;
+        document.addEventListener('dragstart', (e) => { dragged = e.target.closest('.card'); });
+        for (const ul of document.querySelectorAll('.list')) {
+          ul.addEventListener('dragover', (e) => e.preventDefault());
+          ul.addEventListener('drop', (e) => { e.preventDefault(); ul.append(copy ? dragged.cloneNode(true) : dragged); });
+        }
+        // A board that loads late, drawn over whatever is there when it lands.
+        document.getElementById('switch').onclick = () => fetch('/late-board').then((r) => r.json()).then((cards) => {
+          document.getElementById('a').innerHTML = cards.map((t) => '<li class="card" draggable="true">' + t + '</li>').join('');
+        });
+      </script>`, '.list { min-height: 40px; border: 1px solid ' + c.line + '; }');
+    await p.route('http://127.0.0.1:9/late**', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    await p.route('http://127.0.0.1:9/late-board', async (r) => { await new Promise((ok) => setTimeout(ok, 150)); await r.fulfill({ contentType: 'application/json', body: '["One","Two","Three"]' }); });
+    const run = async (url: string, late: boolean) => {
+      const got: string[] = [];
+      const probe = new Prober(p, (f) => got.push(`${f.kind} ${f.message}`), () => p.waitForLoadState('domcontentloaded'));
+      await p.goto(url);
+      if (late) await p.click('#switch');
+      await probe.drag(p.locator('#a .card').first(), p.locator('#b'), '#a .card');
+      return got;
+    };
+    expect(await run('http://127.0.0.1:9/late', true)).toEqual([]);
+    expect((await run('http://127.0.0.1:9/late?copy=1', false)).some((x) => x.startsWith('item-duplicated'))).toBe(true);
+  });
+
+  test('a write the app declares is not a save (telling others what the person looks at) does not count as one', async ({ page: p }) => {
+    const html = page(`<button id="look">Select GND</button><button id="save">Save</button>
+      <script>
+        document.getElementById('look').onclick = () => fetch('/api/do/report_view', { method: 'POST', body: '{}' });
+        document.getElementById('save').onclick = () => fetch('/api/do/save', { method: 'POST', body: '{}' });
+      </script>`);
+    await p.route('http://127.0.0.1:9/writes', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    await p.route('http://127.0.0.1:9/api/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+    const probe = new Prober(p, () => undefined, () => p.waitForLoadState('domcontentloaded'));
+    probe.notSaves = /report_view/;
+    await p.goto('http://127.0.0.1:9/writes');
+    const w0 = await probe.writeCount();
+    await p.click('#look'); await p.waitForTimeout(200);
+    expect(await probe.writeCount()).toBe(w0);
+    await p.click('#save'); await p.waitForTimeout(200);
+    expect(await probe.writeCount()).toBe(w0 + 1);
+  });
+
+  test('a control an open menu partly covers is not too small a target; one that is small on its own is', async ({ page: p }) => {
+    const html = page(`<h1>Targets</h1>
+      <button id="under" style="position:absolute;top:100px;left:20px;width:120px;height:30px">Top layer</button>
+      <div role="menu" style="position:absolute;top:112px;left:10px;width:200px;height:90px;z-index:10;background:${c.surface}"><button role="menuitem" style="width:180px;height:30px">All projects</button></div>
+      <button id="tiny" style="position:absolute;top:300px;left:20px;width:14px;height:14px;padding:0">x</button><button style="position:absolute;top:300px;left:36px;width:14px;height:14px;padding:0">y</button>`);
+    await p.route('**/targets', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const obs = await observe(p, looks, { scenario: 'selftest', test: 'targets' });
+    await p.goto('http://127.0.0.1:9/targets');
+    await p.waitForTimeout(600);
+    await obs.done();
+    const small = mine('targets').filter((f) => f.kind === 'axe:target-size').map((f) => f.selector).join(' ');
+    expect(small).not.toContain('under');
+    expect(small).toContain('tiny');
+  });
+
   test('a declared style is enforced: type, family, spacing and radius off its scales are flagged, values on them are not', async ({ page: p }) => {
     const spec = { colors: { ground: eye.theme.ground }, type: { families: ['Arial'], sizes: [14, 20], weights: [400, 700] }, space: [8, 16], radii: [4] };
     const html = page(`

@@ -9,9 +9,13 @@ const found = perScenario(JSON.parse(readFileSync(new URL('./.watchingeye/run/fi
 const text = (f) => `${f.scenario} ${f.test ?? ''} ${f.selector ?? ''} ${f.message}`;
 const has = (f, kind, ...frags) => (kind instanceof RegExp ? kind.test(f.kind) : f.kind === kind) && frags.every((s) => text(f).includes(s));
 
-// What the monkey typed as a column name: the rename bug is only found if a reload loses one of these.
+// What the monkey committed as a column name (Enter, or any next step but a reload, which blurs the field):
+// the rename bug is only found if a reload loses one of these. A name still in the field when the page
+// reloads was never saved, and losing it is right.
 const monkeyDir = new URL('./.watchingeye/run/monkey/', import.meta.url);
-const renamed = existsSync(monkeyDir) ? readdirSync(monkeyDir).flatMap((f) => [...readFileSync(new URL(f, monkeyDir), 'utf8').matchAll(/^type "(.*)" into Column name$/gm)].map((m) => JSON.parse(`"${m[1]}"`).replace(/\s+/g, ' ').replace(/\d+/g, '#').trim())).filter(Boolean) : [];
+const renamed = existsSync(monkeyDir) ? readdirSync(monkeyDir).flatMap((f) => [...readFileSync(new URL(f, monkeyDir), 'utf8').matchAll(/^type "(.*)" into Column name( \+ Enter)?\n(.*)$/gm)]
+  .filter((m) => m[2] || !/^reload/.test(m[3] ?? ''))
+  .map((m) => JSON.parse(`"${m[1]}"`).replace(/\s+/g, ' ').replace(/\d+/g, '#').trim())).filter(Boolean) : [];
 
 /** Bugs watchingeye should catch: each needs at least one finding. */
 const planted = [
@@ -20,11 +24,13 @@ const planted = [
   { id: 3, about: 'unhandled rejection deleting the last card', match: (f) => has(f, 'page-error', "reading 'title'") },
   { id: 4, about: '"Saved" tick after a failed save', match: (f) => has(f, 'pass-not-backed', 'save-fails', 'on b1') },
   { id: 5, about: 'icon-only + button with no name', match: (f) => has(f, 'axe:button-name', '.add') },
-  { id: 6, about: 'editor drawer left open after navigation', match: (f) => has(f, /^(covered|text-overlap)$/, 'switch boards', 'editor') },
+  // The flow switches boards with the editor open; a monkey that does the same finds it in its own scenarios, and
+  // one problem seen in both keeps only the first test's name. Anything drawn under the editor is this bug.
+  { id: 6, about: 'editor drawer left open after navigation', match: (f) => has(f, /^(covered|text-overlap)$/, 'editor') },
   // Found by the probes (checks across actions); before them these were expected misses M1 and M2.
   { id: 7, about: 'card dropped into an empty column is lost', match: (f) => has(f, 'item-lost', 'monkey') },
   // Reached only when the monkey renames a column, through the menu planted bug #1 hides: a known miss otherwise.
-  { id: 8, about: 'renamed column reverts after reload', match: (f) => has(f, 'reload-differs', 'monkey') && renamed.some((w) => f.message.includes(`"${w.slice(0, 40)}"`)), libraryMiss: !renamed.length },
+  { id: 8, about: 'renamed column reverts after reload', match: (f) => has(f, 'reload-differs', 'monkey') && renamed.some((w) => f.message.includes(`"${w.slice(0, 40)}"`)), libraryMiss: !renamed.length, why: 'not reached: the monkey committed no rename this run' },
 ];
 /** Bugs watchingeye is expected to miss; a match would mean it got better. */
 const misses = [
@@ -42,7 +48,7 @@ console.log(`kanban-board: ${found.length} findings`);
 for (const p of planted) {
   const hits = found.filter(p.match);
   if (hits.length) console.log(`  found   #${p.id} ${p.about}: ${hits.length}× ${hits[0].kind} — ${hits[0].message.slice(0, 90)}`);
-  else if (p.libraryMiss) console.log(`  MISSED  #${p.id} ${p.about} (known library false negative, see FRICTION.md)`);
+  else if (p.libraryMiss) console.log(`  MISSED  #${p.id} ${p.about} (${p.why ?? 'known library false negative, see FRICTION.md'})`);
   else { console.log(`  MISSED  #${p.id} ${p.about}`); failed = true; }
 }
 for (const m of misses) {

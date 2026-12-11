@@ -114,3 +114,22 @@ The demos turned up two more:
 - **A test's colours must come from the theme.** The self-tests run with each demo's eye, so a "faint" grey hard-coded for a dark ground was readable on checkout's light one.
 
 A drag now goes to lists not yet dropped on first, and to an empty one half the time. Uniform choice made the empty-column bug a coin flip per run.
+
+### Second sweep, with a style spec
+
+Copperline now writes its style in `apps/ui/style.yaml` (drafted by `watchingeye style --infer`, then edited), and the eye checks every screen against it. The second sweep went from 32 findings to the ones below.
+
+| Finding | Verdict | What changed |
+|---|---|---|
+| `focus-lost`: Escape from the Connect dialog left focus on the page | **Real** | Fixed in Copperline, with an e2e test |
+| `focus-lost`: the first fix seemed to fail during the drawer's 0.45 s exit animation | False positive | The probe looks again after closing animations end |
+| `reload-differs`: selecting a net, then reloading, "lost" the inspector | False positive: the write was `report_view`, which tells agents what the person is looking at | `probes.notSaves`: writes that are not saves do not trigger a reload check |
+| `axe:target-size` on the layer buttons | False positive: an open menu lay over them | Targets covered only by an open menu, dialog or tooltip are not reported |
+| Every self-test page checked against Copperline's scales | False positive | Self-tests leave the app's style spec out |
+| `off-scale-*`, low: 48px, 17.25px, -26px spacing and a few radii | Real, minor | Listed in `style.yaml` as values to fix |
+
+Inferring the style also needed fixes: colours are merged across screens, spacing is matched by size (a -20px bleed is the 20 step), any radius from 100px is a pill, zero does not count toward how common the rest are, and a value used on many screens is kept even if few elements use it.
+
+Running kanban over three more monkey seeds (11, 12 and 13) found the empty-column drop (#7) on all three. Empty lists nothing has been dropped on are now a coverage goal, like an untried control. Two more fixes came from those runs:
+- **The #6 matcher was too narrow.** It looked for the flow's test name, but a monkey that switches boards with the editor open finds the same bug, and one problem seen in both keeps only the first test's name.
+- **A drag that started while a board was still loading counted the late board's cards** as a copied item. The count probe now waits for data requests already in flight, and does not count if they do not land.

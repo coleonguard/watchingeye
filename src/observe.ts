@@ -258,6 +258,23 @@ async function capture(page: Page, sig: string, ctx: Ctx, add: Add, pre?: Seen) 
         faint.nodes = again ? faint.nodes.filter((n) => still.has(n.target.join(' '))) : faint.nodes;
         if (!faint.nodes.length) r.violations = r.violations.filter((v) => v !== faint);
       }
+      // A control that is small only because an open menu, dialog or tooltip lies over it is not a small target:
+      // the cover goes away. Keep the ones something lasting covers, and the ones small on their own.
+      const small = r.violations.find((v) => v.id === 'target-size');
+      if (small) {
+        const covered = await page.evaluate((sels: string[]) => sels.map((sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return false;
+          const b = el.getBoundingClientRect();
+          const pts = [[b.left + 2, b.top + 2], [b.right - 2, b.top + 2], [b.left + 2, b.bottom - 2], [b.right - 2, b.bottom - 2], [b.left + b.width / 2, b.top + b.height / 2]];
+          return pts.some(([x, y]) => {
+            const top = document.elementFromPoint(x!, y!);
+            return !!top && top !== el && !el.contains(top) && !!top.closest('[role=menu],[role=listbox],[role=dialog],[role=tooltip],dialog,[popover]');
+          });
+        }), small.nodes.map((n) => n.target.join(' '))).catch(() => small.nodes.map(() => false));
+        small.nodes = small.nodes.filter((n, i) => !(covered[i] && /obscured/.test(n.failureSummary ?? '')));
+        if (!small.nodes.length) r.violations = r.violations.filter((v) => v !== small);
+      }
       for (const v of r.violations) {
         const sev = v.impact === 'critical' || v.impact === 'serious' ? 'medium' : 'low';
         for (const n of v.nodes.slice(0, 5)) add({ ...at, source: 'axe', kind: `axe:${v.id}`, severity: sev, selector: n.target.join(' '), message: `${v.help}: ${n.failureSummary?.split('\n').slice(1, 2).join(' ').trim() ?? ''}`.slice(0, 300) });

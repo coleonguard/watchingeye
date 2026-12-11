@@ -102,6 +102,8 @@ export async function monkey(page, origin, seed, steps, o = {}) {
     const pressed = new Map();
     const po = o.probes ?? {};
     const probe = o.probe;
+    if (probe && po.notSaves)
+        probe.notSaves = po.notSaves;
     let saved = probe ? await probe.writeCount() : 0;
     let prev = null;
     for (let i = 0; i < steps; i++) {
@@ -297,7 +299,12 @@ export async function monkey(page, origin, seed, steps, o = {}) {
                     pool = next;
             }
         }
-        const t = pool[Math.floor(r() * pool.length)];
+        // An empty list nothing has been dropped on yet is a coverage goal like an untried control: half the time,
+        // drop something on it now (the edge a drop handler gets wrong), instead of waiting for the dice.
+        const emptyDue = zones.filter((z) => z.empty && !dropped.has(`${rel(page.url())} ${z.sel}`));
+        const drags = targets.filter((x) => x.draggable);
+        const dropEmpty = emptyDue.length > 0 && drags.length > 0 && r() < 0.5;
+        const t = dropEmpty ? drags[Math.floor(r() * drags.length)] : pool[Math.floor(r() * pool.length)];
         pressed.set(key(t), (pressed.get(key(t)) ?? 0) + 1);
         const el = page.locator(`[data-monkey="${t.i}"]`);
         // Findings name a control by its readable selector; replays find it by one that matches it alone.
@@ -311,7 +318,7 @@ export async function monkey(page, origin, seed, steps, o = {}) {
                 await el.fill(w, { timeout: 2000 });
                 if (enter)
                     await el.press('Enter', { timeout: 2000 });
-                note(`type ${JSON.stringify(w.slice(0, 20))} into ${t.label || t.tag}`);
+                note(`type ${JSON.stringify(w.slice(0, 20))} into ${t.label || t.tag}${enter ? ' + Enter' : ''}`);
             }
             else if (t.tag === 'SELECT') {
                 const k = Math.floor(r() * Math.max(1, t.options));
@@ -320,14 +327,14 @@ export async function monkey(page, origin, seed, steps, o = {}) {
                 const text = await el.evaluate((s, v) => [...s.options].find((x) => x.value === v)?.text ?? v, picked[0] ?? '').catch(() => String(k));
                 note(`select ${text.trim().slice(0, 20)} in ${t.label || 'a list'}`);
             }
-            else if (t.draggable && (targets.length > 1 || zones.length) && r() < 0.6) {
+            else if (t.draggable && (targets.length > 1 || zones.length) && (dropEmpty || r() < 0.6)) {
                 // Half the time onto a list (an empty column takes no click target), else onto another control.
-                if (zones.length && (targets.length < 2 || r() < 0.5)) {
+                if (zones.length && (dropEmpty || targets.length < 2 || r() < 0.5)) {
                     // Lists not dropped on yet first, and of those an empty one half the time: the edge a drop gets wrong.
                     const fresh = zones.filter((x) => !dropped.has(`${rel(page.url())} ${x.sel}`));
                     const pool = fresh.length ? fresh : zones;
                     const empty = pool.filter((x) => x.empty);
-                    const z = (empty.length && r() < 0.5 ? empty[Math.floor(r() * empty.length)] : pool[Math.floor(r() * pool.length)]).sel;
+                    const z = (dropEmpty ? emptyDue[Math.floor(r() * emptyDue.length)] : empty.length && r() < 0.5 ? empty[Math.floor(r() * empty.length)] : pool[Math.floor(r() * pool.length)]).sel;
                     dropped.add(`${rel(page.url())} ${z}`);
                     did({ op: 'drag', target: tgt(t), to: { css: z } });
                     if (probe)

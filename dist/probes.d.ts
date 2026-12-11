@@ -17,6 +17,11 @@ export type ProbeOptions = {
     undo?: boolean;
     /** Controls (by their words) the monkey double-clicks to check they submit once. Pressed even if `avoid` matches. Off by default. */
     submit?: RegExp;
+    /**
+     * Writes that are not saves, matched against "METHOD url body": telling others what the person is looking at,
+     * telemetry. They do not make the next reload a check that a change was saved.
+     */
+    notSaves?: RegExp;
 };
 /** What a screen holds, for comparing across an action: its words, field values, items and focus. */
 export type Snap = {
@@ -54,6 +59,10 @@ export declare class Prober {
     private secrets;
     private writes;
     private recent;
+    /** Data requests (fetch, XHR) not answered yet. */
+    private pending;
+    /** Writes that are not saves (ProbeOptions.notSaves): not counted by writeCount. */
+    notSaves?: RegExp;
     /** Set by whoever observes the page: a reload waits for its checks, so it never pulls the page from under one. */
     idle: () => Promise<void>;
     constructor(page: Page, report: Report, ready: () => Promise<void>, secrets?: string[]);
@@ -73,6 +82,8 @@ export declare class Prober {
      * page's own state (a drawer, an error line): neither counts.
      */
     reload(why?: string): Promise<void>;
+    /** Whether every data request has been answered, waiting up to `ms`. */
+    private quiet;
     /** Drag and count: an item moved is neither lost nor copied. */
     drag(from: Locator, to: Locator, selector: string): Promise<void>;
     /** Double-click a control that writes: two identical writes, neither refused, is a double submit. */
