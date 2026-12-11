@@ -12,6 +12,17 @@ Small apps with known, planted UI bugs, each swept by watchingeye the way a real
 | `docs-site` | Responsive docs site with long German and Arabic (RTL) strings and a dark theme | clipping, text overlap, truncation, off-palette colours, several viewports |
 | `kanban-board` | Client-routed board with drag and drop, a canvas, and localStorage | `ignore` regions, `ready` hooks, SPA navigation, hand-written flows through `watchFixture` |
 
+### What they catch
+
+| | |
+|---|---|
+| ![Kanban: a green Saved tick while every save fails](../docs/images/finding-saved-lie.png) | ![Ops dashboard: "All systems operational" while the status API is down](../docs/images/demo-ops-operational.png) |
+| **kanban-board**: "Saved" while every save fails | **ops-dashboard**: "All systems operational" with the API down |
+| ![Checkout: an aria-modal dialog that leaves the page clickable](../docs/images/demo-checkout-modal-leak.png) | ![Ops dashboard: "4 s ago" after the last refresh failed](../docs/images/demo-ops-stale-claim.png) |
+| **checkout-wizard**: a modal dialog the page still clicks through | **ops-dashboard**: "4 s ago" after the last refresh failed |
+
+Every picture comes from a real sweep: `node bin/bench.mjs`, then `node bin/readme-images.mjs` draws them from the findings.
+
 ## Layout of a demo
 
 ```

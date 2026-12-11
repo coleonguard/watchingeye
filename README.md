@@ -2,18 +2,65 @@
 
 **watchingeye tells you when your UI lies, and hands you a test that proves it.**
 
-Agentic UI testing for web apps. It puts your app in seeded states and drives it every way it can. Every screen it reaches gets the same checks, against rules nobody writes per feature. The output is one merged report, plus contact sheets that a reviewer agent reads.
+![A green "Saved" tick, boxed, on a board whose every save fails](docs/images/finding-saved-lie.png)
 
-It exists so that an AI agent can change a UI and check its own work, and the person doesn't have to catch what broke.
+The kanban demo above shows a green **Saved** while every save to its API fails. Nobody wrote a test for that tick. watchingeye read the app's own API, saw the save fail, and boxed the claim.
 
-It combines:
-- its own screen rules;
+It is agentic UI testing for web apps, built so that an AI agent can change a UI and check its own work without a person catching what broke. No model runs inside it: the rules are code, the driving is seeded, and the same run gives the same findings.
+
+## How it works
+
+**1. It puts your app in states and checks every screen it reaches.** You describe a few seeded scenarios (empty, busy, server down). watchingeye visits their pages at each window width, walks them with the keyboard, drives them with a seeded monkey, and observes your own Playwright specs. Every new screen gets the same checks: overlap, clipping, contrast and WCAG 2.2, colours outside your style, and claims ("Saved", "All systems operational", "7 of 8 healthy", "updated just now") that the app's API contradicts.
+
+![Text drawn over a card's badges, found on the long-titles scenario](docs/images/finding-text-overlap.png)
+
+**2. It acts twice to catch what one look can't.** Reload after a save, drag and count, close a dialog and check where focus went, press Undo, double-click Submit. A change that reverts on reload, a card a drop loses, or focus that falls to the page are found while the monkey drives.
+
+**3. It shrinks each problem to a test.** A bug the monkey found in 45 steps becomes a 2-step Playwright spec that fails while the bug is there. Copy it into your tests as the regression test.
+
+![The replay spec for a card lost by a drop: 45 steps shrunk to 2](docs/images/replay-spec.png)
+
+**4. An agent reads the results and checks its fix.** `sweep`, `findings --new`, `show`, `replay` and `verify` work as a CLI and as MCP tools. Exit codes say gone, still there, or not checked.
+
+![watchingeye findings, as an agent sees them](docs/images/cli-findings.png)
+
+## Quick start
+
+```bash
+pnpm add -D github:coleonguard/watchingeye @playwright/test
+```
+
+Describe your app in one `eye.config.ts` (how to start it, its scenarios, its style), add the two-line sweep file and config from [Use it](#use-it), then:
+
+```bash
+npx watchingeye sweep            # 0: nothing new above low · 1: new problems · 2: the run broke
+npx watchingeye findings --new
+npx watchingeye verify <id>      # after a fix
+```
+
+The output is one merged report (`run/report.md`), a screenshot per problem, replay specs in `run/repro/`, and contact sheets a reviewer agent reads.
+
+## Does it work?
+
+The [demo apps](demos/README.md) carry planted bugs. Three of them, a kanban board, a checkout wizard and an ops dashboard, make up the benchmark: CI sweeps them on every push and fails if recall or precision drops below [the baseline](docs/BENCHMARK.md).
+
+![Recall and precision per rule over the planted bugs](docs/images/benchmark.png)
+
+The one miss, `reload-differs`, is kanban's renamed column: the monkey only reaches it when it commits a rename through a menu, which it does on some seeds.
+
+It has also been run on a real app, the circuit studio [Copperline](https://github.com/coleonguard/copperline). It found two real keyboard-focus bugs there (both fixed with tests), and every false alarm became a fix and a self-test here. See [what that found](demos/README.md#then-on-a-real-app-copperline).
+
+## What it combines
+
+- its own screen rules and probes;
 - [axe-core](https://github.com/dequelabs/axe-core);
 - your app's own API, as the ground truth for every "pass" on screen;
 - seeded random driving and a keyboard walk;
 - your existing Playwright specs;
 - [Playwright's test agents](https://playwright.dev/docs/test-agents);
-- the outside crawlers [qa-agent](https://github.com/billrichards/qa-agent) and [Explorbot](https://github.com/testomatio/explorbot).
+- the outside crawlers [qa-agent](https://github.com/billrichards/qa-agent) and [Explorbot](https://github.com/testomatio/explorbot), when installed.
+
+# Reference
 
 ## What every screen is checked for
 
@@ -260,6 +307,8 @@ The output goes to `out`. Each run starts from an empty `run/` (emptied in the g
 | `WATCHINGEYE_EYE=path` | The eye's file, for replay specs |
 
 ## Review
+
+![A contact sheet: each screen with its findings under it](docs/images/contact-sheet.png)
 
 After a sweep, give a fresh agent the contact sheets and [`review.md`](review.md), filled in with your app's goals and rules. Don't give it the code. It reports what no rule can see: two parts of a screen that contradict each other, emphasis in the wrong place, things that look broken.
 
