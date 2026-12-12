@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { createSocket } from 'node:dgram';
 import { join } from 'node:path';
 import type { App, Eye, Scenario } from './config.js';
@@ -22,7 +22,9 @@ const commandOf = (pid: number): string | null => {
   try { return execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' }).trim() || null; } catch { return null; }
 };
 
-const tcpFree = (port: number) => new Promise<boolean>((ok) => { const s = createServer(); s.once('error', () => ok(false)); s.listen(port, '0.0.0.0', () => s.close(() => ok(true))); });
+// Something answering on 127.0.0.1 holds the port, even where the OS would let a second listener share it.
+const answers = (port: number) => new Promise<boolean>((ok) => { const c = connect({ port, host: '127.0.0.1' }); c.setTimeout(500); c.once('connect', () => { c.destroy(); ok(true); }); c.once('error', () => ok(false)); c.once('timeout', () => { c.destroy(); ok(false); }); });
+const tcpFree = async (port: number) => !(await answers(port)) && (await new Promise<boolean>((ok) => { const s = createServer(); s.once('error', () => ok(false)); s.listen(port, '0.0.0.0', () => s.close(() => ok(true))); }));
 const udpFree = (port: number) => new Promise<boolean>((ok) => { const u = createSocket('udp4'); u.once('error', () => { u.close(); ok(false); }); u.bind(port, '0.0.0.0', () => u.close(() => ok(true))); });
 
 /**
