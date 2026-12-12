@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { hsl, palette, parseColor } from './color.js';
 import { hoverWalk, keyboardWalk, monkey } from './drive.js';
 import { findings } from './findings.js';
-import { observe } from './observe.js';
+import { observe, shoot } from './observe.js';
 import { Prober, snap } from './probes.js';
 import { appReset, appState } from './hook.js';
 import { playTape, recordTape } from './tape.js';
@@ -253,6 +253,21 @@ export function selftest(eye) {
         const got = mine('fringe');
         expect(got.filter((f) => f.selector === '#fringed' || f.selector?.endsWith('#fringed')).length).toBeGreaterThanOrEqual(1);
         expect(got.filter((f) => f.selector === `pixels:${other.bad.hue}`)).toEqual([]);
+    });
+    test('a screenshot started just before a reload does not hang: it gives up, and the eye moves on', async ({ page: p }) => {
+        test.setTimeout(90_000);
+        // Playwright's screenshot can wait forever when the page reloads under it (a flow reloading as the eye shoots).
+        await p.route('**/shot-reload', (r) => r.fulfill({ contentType: 'text/html', body: page('<h1>Board</h1>' + '<p>Card</p>'.repeat(300)) }));
+        await p.goto('http://127.0.0.1:9/shot-reload');
+        for (let i = 0; i < 20; i++) {
+            const t0 = Date.now();
+            const shot = shoot(p, { animations: 'disabled', caret: 'hide', scale: 'css' }, 2000).then(() => 'ok', () => 'gave up');
+            await new Promise((ok) => setTimeout(ok, i % 5));
+            await p.reload();
+            const r = await Promise.race([shot, new Promise((ok) => setTimeout(() => ok('hung'), 3000))]);
+            expect(r, `try ${i}`).not.toBe('hung');
+            expect(Date.now() - t0).toBeLessThan(4000);
+        }
     });
     test('one-pixel colour fringes (subpixel antialiased text) are not an off-palette area; a solid one is', async ({ page: p }) => {
         // Upright lines one pixel wide of the planted colour, two apart: as many coloured pixels as a real area, but

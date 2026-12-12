@@ -149,6 +149,10 @@ export async function observe(page, looks, o) {
     };
 }
 export const CAPTURE_MS = 45_000;
+/** A screenshot that gives up: one started just before the page navigates can otherwise wait forever. */
+export function shoot(page, opts = {}, ms = 8000) {
+    return page.screenshot({ ...opts, timeout: ms });
+}
 export function within(p, ms) {
     let t;
     return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error(`no answer in ${ms} ms`)), ms); })]).finally(() => clearTimeout(t));
@@ -193,7 +197,16 @@ async function capture(page, sig, ctx, add, pre) {
     const shots = join(runDir(), 'shots');
     const shot = join(shots, `${state}.png`);
     mkdirSync(shots, { recursive: true });
-    const png = await page.screenshot({ path: shot, scale: 'css', animations: 'disabled', caret: 'hide' });
+    const opts = { path: shot, scale: 'css', animations: 'disabled', caret: 'hide' };
+    // A shot that gave up because the page went on to another screen (a reload): that screen gets its own capture.
+    const png = await shoot(page, opts).catch(async (e) => {
+        const now = page.isClosed() ? '' : await page.evaluate(() => window.__eyeSignature?.() ?? '').catch(() => '');
+        if (now !== sig)
+            return null;
+        return shoot(page, opts).catch(() => { throw new Error(`no answer in ${CAPTURE_MS} ms (${e.message.split('\n')[0]})`); });
+    });
+    if (!png)
+        return;
     // The screen's DOM, and what the app said it held (watchingeye/app), next to the screenshot.
     const domDir = join(runDir(), 'dom');
     mkdirSync(domDir, { recursive: true });

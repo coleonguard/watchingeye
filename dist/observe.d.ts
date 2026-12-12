@@ -37,4 +37,6 @@ export declare function observe<A extends App>(page: Page, looks: Looks | Eye<A>
 }>;
 export type Observer = Awaited<ReturnType<typeof observe>>;
 export declare const CAPTURE_MS = 45000;
+/** A screenshot that gives up: one started just before the page navigates can otherwise wait forever. */
+export declare function shoot(page: Page, opts?: Parameters<Page['screenshot']>[0], ms?: number): Promise<Buffer>;
 export declare function within<T>(p: Promise<T>, ms: number): Promise<T>;
