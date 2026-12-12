@@ -74,6 +74,8 @@ export class Prober {
     recent = [];
     /** Data requests (fetch, XHR) not answered yet. */
     pending = new Set();
+    /** Data requests seen so far: one that starts during a count means the page may redraw under it. */
+    started = 0;
     /** Writes that are not saves (ProbeOptions.notSaves): not counted by writeCount. */
     notSaves;
     /** Set by whoever observes the page: a reload waits for its checks, so it never pulls the page from under one. */
@@ -85,8 +87,10 @@ export class Prober {
         this.secrets = secrets;
         const isWrite = (r) => !/^(GET|HEAD|OPTIONS)$/.test(r.method()) && ['fetch', 'xhr', 'document'].includes(r.resourceType());
         const isData = (r) => ['fetch', 'xhr'].includes(r.resourceType());
-        page.on('request', (r) => { if (isData(r))
-            this.pending.add(r); });
+        page.on('request', (r) => { if (isData(r)) {
+            this.pending.add(r);
+            this.started++;
+        } });
         const done = (r) => { this.pending.delete(r); };
         page.on('requestfinished', done);
         page.on('requestfailed', done);
@@ -188,8 +192,15 @@ export class Prober {
             return;
         }
         const before = await snap(this.page);
+        const n0 = this.started;
         await from.dragTo(to, { timeout: 2000 });
         await this.page.waitForTimeout(300);
+        // A load that started during the drag (a debounced fetch, a poll) may have redrawn the list: let it land and
+        // do not count, rather than call its redraw a lost or copied item.
+        if (this.started !== n0) {
+            await this.quiet(1500);
+            return;
+        }
         const after = await snap(this.page);
         if (!before || !after || before.items === after.items || before.url !== after.url || before.doc !== after.doc)
             return;

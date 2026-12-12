@@ -518,9 +518,12 @@ export function selftest(eye) {
           ul.addEventListener('drop', (e) => { e.preventDefault(); ul.append(copy ? dragged.cloneNode(true) : dragged); });
         }
         // A board that loads late, drawn over whatever is there when it lands.
-        document.getElementById('switch').onclick = () => fetch('/late-board').then((r) => r.json()).then((cards) => {
+        // ?defer: the app starts its load a moment after the click (a debounce), so nothing is in flight yet when
+        // the drag begins.
+        const load = () => fetch('/late-board').then((r) => r.json()).then((cards) => {
           document.getElementById('a').innerHTML = cards.map((t) => '<li class="card" draggable="true">' + t + '</li>').join('');
         });
+        document.getElementById('switch').onclick = () => location.search.includes('defer') ? setTimeout(load, 80) : load();
       </script>`, '.list { min-height: 40px; border: 1px solid ' + c.line + '; }');
         await p.route('http://127.0.0.1:9/late**', (r) => r.fulfill({ contentType: 'text/html', body: html }));
         await p.route('http://127.0.0.1:9/late-board', async (r) => { await new Promise((ok) => setTimeout(ok, 150)); await r.fulfill({ contentType: 'application/json', body: '["One","Two","Three"]' }); });
@@ -534,6 +537,7 @@ export function selftest(eye) {
             return got;
         };
         expect(await run('http://127.0.0.1:9/late', true)).toEqual([]);
+        expect(await run('http://127.0.0.1:9/late?defer=1', true)).toEqual([]);
         expect((await run('http://127.0.0.1:9/late?copy=1', false)).some((x) => x.startsWith('item-duplicated'))).toBe(true);
     });
     test('a write the app declares is not a save (telling others what the person looks at) does not count as one', async ({ page: p }) => {

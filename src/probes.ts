@@ -107,6 +107,8 @@ export class Prober {
   private recent: { key: string; at: number; ok?: boolean }[] = [];
   /** Data requests (fetch, XHR) not answered yet. */
   private pending = new Set<Request>();
+  /** Data requests seen so far: one that starts during a count means the page may redraw under it. */
+  private started = 0;
 
   /** Writes that are not saves (ProbeOptions.notSaves): not counted by writeCount. */
   notSaves?: RegExp;
@@ -117,7 +119,7 @@ export class Prober {
   constructor(private page: Page, private report: Report, private ready: () => Promise<void>, private secrets: string[] = ['token']) {
     const isWrite = (r: Request) => !/^(GET|HEAD|OPTIONS)$/.test(r.method()) && ['fetch', 'xhr', 'document'].includes(r.resourceType());
     const isData = (r: Request) => ['fetch', 'xhr'].includes(r.resourceType());
-    page.on('request', (r) => { if (isData(r)) this.pending.add(r); });
+    page.on('request', (r) => { if (isData(r)) { this.pending.add(r); this.started++; } });
     const done = (r: Request) => { this.pending.delete(r); };
     page.on('requestfinished', done);
     page.on('requestfailed', done);
@@ -206,8 +208,12 @@ export class Prober {
     // and if it does not, do not count.
     if (!(await this.quiet(1500))) { await from.dragTo(to, { timeout: 2000 }); return; }
     const before = await snap(this.page);
+    const n0 = this.started;
     await from.dragTo(to, { timeout: 2000 });
     await this.page.waitForTimeout(300);
+    // A load that started during the drag (a debounced fetch, a poll) may have redrawn the list: let it land and
+    // do not count, rather than call its redraw a lost or copied item.
+    if (this.started !== n0) { await this.quiet(1500); return; }
     const after = await snap(this.page);
     if (!before || !after || before.items === after.items || before.url !== after.url || before.doc !== after.doc) return;
     const lost = after.items < before.items;
