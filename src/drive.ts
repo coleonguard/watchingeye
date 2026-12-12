@@ -95,7 +95,12 @@ export async function hoverWalk(page: Page, base: Pick<Finding, 'scenario' | 'te
       const tid = e.getAttribute('data-testid');
       const sel = own ? own(e) : `${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ''}${cls ? `.${cls.split(/\s+/)[0]}` : ''}${tid ? `[data-testid="${tid}"]` : ''}`;
       const at = e.getAttribute('data-eye-hover-at')?.split(',').map(Number);
-      return { at: at && at.length === 2 ? { x: at[0]!, y: at[1]! } : null, focusable, said: `${name(e)} ${desc(e)} ${ctl && ctl !== e ? `${name(ctl)} ${desc(ctl)}` : ''}`, tip, sel };
+      // What the element's own row shows a sighted person (it and up to three ancestors, screen-reader-only text
+      // left out): a tip that repeats it adds nothing.
+      const seen = (x: Element): string => { const st = getComputedStyle(x); const r = x.getBoundingClientRect(); if (st.display === 'none' || st.visibility === 'hidden' || r.width <= 1 || r.height <= 1 || /rect\(0(px)?,? 0(px)?,? 0(px)?,? 0(px)?\)/.test(st.clip)) return ''; return [...x.childNodes].map((c) => c.nodeType === 3 ? c.textContent ?? '' : c.nodeType === 1 ? seen(c as Element) : '').join(' '); };
+      let row: Element | null = e; for (let k = 0; k < 3 && row?.parentElement && row.parentElement !== document.body; k++) row = row.parentElement;
+      const near = row ? seen(row) : '';
+      return { at: at && at.length === 2 ? { x: at[0]!, y: at[1]! } : null, near, focusable, said: `${name(e)} ${desc(e)} ${ctl && ctl !== e ? `${name(ctl)} ${desc(ctl)}` : ''}`, tip, sel };
     }, tipAttrs, { timeout: 1000 }).catch(() => null);
     if (!info) continue;
     const before = new Set(await visible());
@@ -110,7 +115,7 @@ export async function hoverWalk(page: Page, base: Pick<Finding, 'scenario' | 'te
     // Words already on the page, or (for a control that takes focus) in its name or description, are reachable.
     // On the page already means each line of the tip is shown whole somewhere, not its words scattered about.
     const onPage = (lines: string[]) => { const shown = [...before].map((t) => t.toLowerCase()); return lines.length > 0 && lines.every((l) => shown.some((t) => t.includes(l.toLowerCase()))); };
-    if (!onHover || onPage([...shownNow, info.tip].filter(Boolean)) || (info.focusable && covers(info.said, onHover))) continue;
+    if (!onHover || onPage([...shownNow, info.tip].filter(Boolean)) || covers(info.near, onHover) || (info.focusable && covers(info.said, onHover))) continue;
     let reached = false;
     if (info.focusable) {
       const pre = new Set(await visible());
