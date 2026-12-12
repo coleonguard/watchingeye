@@ -105,7 +105,10 @@ export async function hoverWalk(page, base, max = 40, tipAttrs = ['data-tip', 't
             const focusable = !!ctl && (ctl.tabIndex >= 0 || ctl.matches('button, a[href], input, select, textarea'));
             const tip = tipAttrs.map((a) => e.getAttribute(a)).find((v) => v) ?? '';
             const cls = typeof e.className === 'string' ? e.className : e.className?.baseVal ?? '';
-            const sel = `${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ''}${cls ? `.${cls.split(/\s+/)[0]}` : ''}`;
+            // The eye's own selector when it is installed (role, label, test id), so two different marks stay apart.
+            const own = window.__eyeSelectorOf;
+            const tid = e.getAttribute('data-testid');
+            const sel = own ? own(e) : `${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ''}${cls ? `.${cls.split(/\s+/)[0]}` : ''}${tid ? `[data-testid="${tid}"]` : ''}`;
             const at = e.getAttribute('data-eye-hover-at')?.split(',').map(Number);
             return { at: at && at.length === 2 ? { x: at[0], y: at[1] } : null, focusable, said: `${name(e)} ${desc(e)} ${ctl && ctl !== e ? `${name(ctl)} ${desc(ctl)}` : ''}`, tip, sel };
         }, tipAttrs, { timeout: 1000 }).catch(() => null);
