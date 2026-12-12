@@ -37,7 +37,18 @@ export async function observe(page, looks, o) {
     const net = new Map();
     const ctx = { o, looks: looks, pal: palette(looks.theme), secrets, net };
     const base = { scenario: o.scenario, test: o.test };
-    const add = (f) => {
+    // Errors on a page before it says it is ready (its own ready, else load) are the app starting up: info.
+    let ready = false;
+    page.on('framenavigated', (fr) => {
+        if (fr !== page.mainFrame() || closed)
+            return;
+        ready = false;
+        const wait = looks.ready ? within(looks.ready(page, fr.url()), 15_000) : page.waitForLoadState('load');
+        void wait.catch(() => undefined).then(() => { ready = true; });
+    });
+    const early = (f) => !ready && f.source === 'console' && ['http-error', 'console-error', 'request-failed'].includes(f.kind) && !f.extra?.navigation;
+    const add = (f0) => {
+        const f = early(f0) ? { ...f0, severity: 'info', message: `${f0.message} (before the page was ready)` } : f0;
         if (f.source === 'console' && o.expected?.some((r) => r.test(f.message)))
             return;
         const full = { ...base, ...f, at: Date.now() };
@@ -59,8 +70,10 @@ export async function observe(page, looks, o) {
         add({ source: 'console', kind: 'request-failed', severity: 'medium', url: clean(page.url()), message: `${r.method()} ${clean(r.url())}: ${why}` });
     });
     // A failed page load belongs to the page asked for, not the one the browser was leaving.
-    page.on('response', (r) => { if (r.status() >= 400)
-        add({ source: 'console', kind: 'http-error', severity: r.status() >= 500 ? 'high' : 'low', url: clean(r.request().isNavigationRequest() && r.request().frame() === page.mainFrame() ? r.url() : page.url()), message: `${r.status()} ${r.request().method()} ${clean(r.url())}` }); });
+    page.on('response', (r) => { if (r.status() >= 400) {
+        const nav = r.request().isNavigationRequest() && r.request().frame() === page.mainFrame();
+        add({ source: 'console', kind: 'http-error', severity: r.status() >= 500 ? 'high' : 'low', url: clean(nav ? r.url() : page.url()), message: `${r.status()} ${r.request().method()} ${clean(r.url())}`, ...(nav ? { extra: { navigation: true } } : {}) });
+    } });
     // Claims are checked against what the page itself was told: read facts from its JSON responses.
     const ev = looks.evidence;
     if (ev && ev.facts !== false) {
@@ -189,8 +202,14 @@ async function capture(page, sig, ctx, add, pre) {
     }
     for (const c of m.offscreen)
         add({ ...at, source: 'invariants', kind: 'offscreen', severity: 'medium', selector: c.selector, box: c.box, message: `${c.selector} is partly outside the window at ${vp.width}px` });
-    if (m.hscroll > 1)
-        add({ ...at, source: 'invariants', kind: 'sideways-scroll', severity: 'medium', message: `The page scrolls sideways by ${m.hscroll}px at ${vp.width}px wide` });
+    if (m.hscroll > 1) {
+        // Name the culprit, and what the person was doing when it stuck out (a hover card shows only while hovered).
+        const w = m.wide?.[0];
+        const doing = m.context?.hover ? ` while hovering ${m.context.hover}` : m.context?.focus ? ` with focus on ${m.context.focus}` : '';
+        add({ ...at, source: 'invariants', kind: 'sideways-scroll', severity: 'medium', ...(w ? { selector: w.selector } : {}),
+            message: `The page scrolls sideways by ${m.hscroll}px at ${vp.width}px wide${w ? `: ${w.selector}${w.layer ? ' (a tip or overlay)' : ''} reaches ${w.right}px` : ''}${doing}`,
+            extra: { wide: m.wide ?? [], ...(m.context ?? {}) } });
+    }
     for (const t of m.textOverlap)
         add({ ...at, source: 'invariants', kind: 'text-overlap', severity: 'medium', selector: `${t.a} ⨯ ${t.b}`, box: t.box, message: `Text drawn over text: ${t.text}` });
     for (const d of m.modalLeaks ?? [])

@@ -93,6 +93,13 @@ export declare class Prober {
      * with a dialog role, or new content a click moved focus into (hand-rolled dialogs often have no role).
      */
     close(opener: string): Promise<void>;
+    /** Places whose text changes with no action (a clock, a polled status), by page: comparisons skip them. */
+    private volatile;
+    /**
+     * Look twice with no action between: what changed on its own is volatile on this page from now on. Returns
+     * every text seen at a volatile place, in these snapshots or the ones given.
+     */
+    private drift;
     /** Press Undo and compare with the screen before the action it undoes. */
     undo(el: Locator, selector: string, before: Snap): Promise<void>;
 }

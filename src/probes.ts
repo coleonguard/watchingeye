@@ -44,7 +44,7 @@ export async function snap(page: Page): Promise<Snap | null> {
   return page.evaluate(() => {
     const w = window as unknown as { __eyeSelectorOf?: (e: Element) => string; __eyeWrites?: number; __eyeDoc?: string };
     w.__eyeDoc ??= Math.random().toString(36).slice(2);
-    const transient = '[role=menu], [role=listbox], [role=dialog], [role=alertdialog], dialog, [role=tooltip], [popover], [role=status], [role=alert], [aria-live], [data-eye-volatile]';
+    const transient = '[role=menu], [role=listbox], [role=dialog], [role=alertdialog], dialog, [role=tooltip], [popover], [role=status], [role=alert], [aria-live], [data-eye-volatile], time, [role=timer], [role=marquee], [role=log]';
     const shown = (el: Element) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
     const texts = new Set<string>();
     const els: Record<string, string> = {};
@@ -163,6 +163,7 @@ export class Prober {
     const after = await snap(this.page);
     this.prior = null; this.current = after;
     if (!prior || !cur || !after || prior.url !== cur.url || cur.url !== after.url) return;
+    const moving = await this.drift(prior, cur, after);
     const now = new Set(after.texts), was = new Set(cur.texts), before = new Set(prior.texts), had = new Set(prior.dom), has = new Set(cur.dom);
     const busy = (t: string) => /(…|\.\.\.)$/.test(t);
     const parent = (at: string) => at.includes(' > ') ? at.slice(0, at.lastIndexOf(' > ')) : '';
@@ -171,7 +172,7 @@ export class Prober {
     const newRow = (at: string) => { const up = parent(at); return !!up && prior.dom.some((d) => d !== at && parent(d) === up && kind(d) === kind(at)); };
     const lost: string[] = [], back: string[] = [];
     for (const [at, t] of Object.entries(cur.els)) {
-      if (prior.els[at] === t || busy(t) || now.has(t) || before.has(t) || after.els[at] === t) continue;
+      if (prior.els[at] === t || busy(t) || now.has(t) || before.has(t) || after.els[at] === t || moving.has(t)) continue;
       if (prior.els[at] === undefined) {
         // Not a change in place: it counts only as a row added to a list. A panel or form the action opened is
         // page state that a reload may close.
@@ -180,7 +181,7 @@ export class Prober {
       lost.push(t);
     }
     for (const [at, t] of Object.entries(prior.els)) {
-      if (cur.els[at] !== undefined || was.has(t) || busy(t)) continue;
+      if (cur.els[at] !== undefined || was.has(t) || busy(t) || moving.has(t)) continue;
       // Taken out of a container that is still there (a row deleted), not a whole panel closed.
       if (!has.has(parent(at))) continue;
       if (after.els[at] === t) back.push(t);
@@ -246,13 +247,36 @@ export class Prober {
     if (after.focus === 'body') this.report({ at: Date.now(), source: 'probe', kind: 'focus-lost', severity: 'medium', url: this.where(), selector: opener, message: `Closing the dialog opened by ${opener} left focus on the page, not on ${opener}: a keyboard user starts over` });
   }
 
+  /** Places whose text changes with no action (a clock, a polled status), by page: comparisons skip them. */
+  private volatile = new Map<string, Set<string>>();
+
+  /**
+   * Look twice with no action between: what changed on its own is volatile on this page from now on. Returns
+   * every text seen at a volatile place, in these snapshots or the ones given.
+   */
+  private async drift(...others: (Snap | null)[]): Promise<Set<string>> {
+    const a = await snap(this.page);
+    await this.page.waitForTimeout(600);
+    const b = await snap(this.page);
+    const url = (b ?? a)?.url.split('#')[0] ?? '';
+    const places = this.volatile.get(url) ?? new Set<string>();
+    if (a && b) for (const at of new Set([...Object.keys(a.els), ...Object.keys(b.els)])) if (a.els[at] !== b.els[at]) places.add(at);
+    this.volatile.set(url, places);
+    const texts = new Set<string>();
+    for (const x of [a, b, ...others]) if (x) for (const at of places) if (x.els[at] !== undefined) texts.add(x.els[at]!);
+    return texts;
+  }
+
   /** Press Undo and compare with the screen before the action it undoes. */
   async undo(el: Locator, selector: string, before: Snap) {
     await el.click({ timeout: 2000 });
     await this.page.waitForTimeout(400);
-    const after = await snap(this.page);
-    if (!after) return;
-    const d = textDiff(before, after);
+    const after0 = await snap(this.page);
+    if (!after0) return;
+    const moving = await this.drift(before, after0);
+    const after = (await snap(this.page)) ?? after0;
+    const d0 = textDiff(before, after);
+    const d = { gone: d0.gone.filter((t) => !moving.has(t)), came: d0.came.filter((t) => !moving.has(t)) };
     if (!d.gone.length && !d.came.length) return;
     this.report({ at: Date.now(), source: 'probe', kind: 'undo-differs', severity: 'medium', url: this.where(), selector, message: `Undo did not bring back the screen before the action: ${[d.gone.length ? `gone: ${list(d.gone)}` : '', d.came.length ? `new: ${list(d.came)}` : ''].filter(Boolean).join('; ')}` });
   }

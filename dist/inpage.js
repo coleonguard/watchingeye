@@ -14,6 +14,9 @@ export function installEye(o) {
         const orig = Storage.prototype[name];
         Storage.prototype[name] = function (...args) { w.__eyeWrites++; return orig.apply(this, args); };
     }
+    // Where the pointer last was, for findings that depend on a hover.
+    let pointer = null;
+    window.addEventListener('mousemove', (e) => { pointer = { x: Math.round(e.clientX), y: Math.round(e.clientY) }; }, { capture: true, passive: true });
     const IGNORE = ['canvas', '[data-eye-ignore]', o.ignore].filter(Boolean).join(', ');
     const CLAIM = o.claimWords ? new RegExp(`${o.claimWords}|\\b\\d+\\s*(of|/)\\s*\\d+\\s+\\w+|\\b\\d+\\s+(\\w+\\s+)?(failing|passing|healthy|down|failed|passed)\\b|\\bago\\b|\\bjust now\\b`, 'i') : null;
     const INTERACTIVE = 'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=menuitem], [role=tab], [role=link], [role=checkbox], [role=switch], [role=option], [tabindex]:not([tabindex="-1"])';
@@ -243,6 +246,20 @@ export function installEye(o) {
             }
         }
         seen.hscroll = Math.max(0, document.documentElement.scrollWidth - innerWidth);
+        if (seen.hscroll > 1) {
+            // The culprits: elements past the right edge that no clipping ancestor holds in, deepest first.
+            const clipsX = (e) => { const s = getComputedStyle(e); return s.overflowX !== 'visible' || s.contain.includes('paint'); };
+            const held = (e) => { for (let p = e.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement)
+                if (clipsX(p))
+                    return true; return false; };
+            const past = [...document.querySelectorAll('body *')].filter((e) => shown(e) && e.getBoundingClientRect().right > innerWidth + 1 && !held(e));
+            const deepest = past.filter((e) => !past.some((d) => d !== e && e.contains(d)));
+            seen.wide = deepest.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right).slice(0, 3)
+                .map((e) => ({ selector: selectorOf(e), right: Math.round(e.getBoundingClientRect().right), layer: !!e.closest(LAYER) || /tip|tooltip|popover|toast/i.test(`${e.className} ${e.id} ${e.getAttribute('role') ?? ''}`) }));
+        }
+        const hovered = [...document.querySelectorAll(':hover')].pop();
+        const focused = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+        seen.context = { hover: hovered && hovered !== document.documentElement && hovered !== document.body ? selectorOf(hovered) : '', focus: focused ? selectorOf(focused) : '', pointer };
         // Colours as drawn: text colour where there is text, backgrounds and borders that show.
         const colors = new Map();
         const note = (value, prop, el) => {

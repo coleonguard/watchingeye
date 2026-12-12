@@ -31,6 +31,21 @@ export type Seen = {
         box: Box;
     }[];
     hscroll: number;
+    /** What sticks out past the right edge when the page scrolls sideways: the deepest elements, widest first. */
+    wide?: {
+        selector: string;
+        right: number;
+        layer: boolean;
+    }[];
+    /** What the person was pointing at and focused on when this screen was measured. */
+    context?: {
+        hover: string;
+        focus: string;
+        pointer: {
+            x: number;
+            y: number;
+        } | null;
+    };
     textOverlap: {
         a: string;
         b: string;

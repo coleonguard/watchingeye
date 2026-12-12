@@ -612,4 +612,65 @@ export function selftest<A extends App, S extends Scenario<A>>(eye: Eye<A, S> | 
     const got = mine('style').filter((f) => f.source === 'style').map((f) => `${f.kind} ${f.selector}`).sort();
     expect(got).toEqual(['off-family p#odd-font', 'off-scale-radius div#odd-round', 'off-scale-space div#odd-pad', 'off-scale-type p#odd-size']);
   });
+
+  test('a sideways scroll names what sticks out and what was hovered when it did', async ({ page: p }) => {
+    const html = page(`<h1>Plan</h1><div id="strip"><button id="mark">Event</button></div><div id="tip" hidden>A long hover card that runs off the edge of the page</div>
+      <script>mark.onmouseenter = () => { tip.hidden = false; }; mark.onmouseleave = () => { tip.hidden = true; };</script>`,
+      `#strip { position: absolute; top: 200px; right: 10px; } #tip { position: absolute; top: 160px; left: calc(100vw - 60px); width: 360px; background: ${c.surface}; }`);
+    await p.route('http://127.0.0.1:9/culprit', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const obs = await observe(p, looks, { scenario: 'selftest', test: 'culprit', axe: false });
+    await p.goto('http://127.0.0.1:9/culprit');
+    await p.waitForTimeout(300);
+    await p.hover('#mark');
+    await p.waitForTimeout(500);
+    await obs.done();
+    const f = mine('culprit').find((x) => x.kind === 'sideways-scroll');
+    expect(f, mine('culprit').map((x) => `${x.kind} ${x.selector ?? ''} ${x.message}`).join('\n')).toBeTruthy();
+    expect(f!.selector).toContain('div#tip');
+    expect(f!.message).toContain('button#mark');
+  });
+
+  test('errors before the page says it is ready are info, and the same error once it is ready is a finding', async ({ page: p }) => {
+    const html = page(`<main><h1>App</h1></main><button id="later">Load</button>
+      <script>fetch('/api/early').finally(() => setTimeout(() => document.querySelector('main').dataset.ready = 'true', 300)); later.onclick = () => fetch('/api/late');</script>`);
+    await p.route('http://127.0.0.1:9/early', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    await p.route('http://127.0.0.1:9/api/**', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{}' }));
+    const obs = await observe(p, { ...looks, ready: (pg) => pg.locator('main[data-ready=true]').waitFor({ state: 'attached' }) }, { scenario: 'selftest', test: 'early', axe: false });
+    await p.goto('http://127.0.0.1:9/early');
+    await p.locator('main[data-ready=true]').waitFor({ state: 'attached' });
+    await p.waitForTimeout(100);
+    await p.click('#later');
+    await p.waitForTimeout(300);
+    await obs.done();
+    const errs = mine('early').filter((x) => x.kind === 'http-error').map((x) => `${x.severity} ${x.message}`);
+    expect(errs.some((x) => x.startsWith('info') && x.includes('/api/early') && x.includes('before the page was ready')), errs.join('\n')).toBe(true);
+    expect(errs.some((x) => x.startsWith('low') && x.includes('/api/late')), errs.join('\n')).toBe(true);
+  });
+
+  test('text that changes on its own (a clock, a status) is not an undo that failed; an undo that fails still is', async ({ page: p }) => {
+    const html = page(`<p id="when"></p><p id="mode">Armed away</p><time id="t"></time><ul id="todo"><li>Milk</li><li>Eggs</li></ul><button id="del">Delete Milk</button><button id="undo" hidden>Undo</button>
+      <script>
+        const clean = location.search.includes('clean');
+        const words = ['Armed away', 'Disarmed', 'Armed home'];
+        let k = 0; setInterval(() => { k++; mode.textContent = words[k % 3]; when.textContent = k % 2 ? 'Monday morning' : 'Tuesday evening'; t.textContent = 'tick ' + 'abc'[k % 3]; }, 250);
+        del.onclick = () => { document.querySelector('#todo li').remove(); undo.hidden = false; };
+        undo.onclick = () => { const li = document.createElement('li'); li.textContent = clean ? 'Milk' : 'Milk (restored)'; todo.prepend(li); undo.hidden = true; };
+      </script>`);
+    await p.route('http://127.0.0.1:9/drift**', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const run = async (url: string) => {
+      const got: string[] = [];
+      const probe = new Prober(p, (f) => got.push(`${f.kind} ${f.message}`), () => p.waitForLoadState('domcontentloaded'));
+      await p.goto(url);
+      await p.waitForTimeout(300);
+      const before = (await snap(p))!;
+      await p.click('#del');
+      await probe.undo(p.locator('#undo'), '#undo', before);
+      return got;
+    };
+    const bad = await run('http://127.0.0.1:9/drift');
+    expect(bad.some((x) => x.startsWith('undo-differs') && x.includes('Milk')), bad.join('\n')).toBe(true);
+    expect(bad.join('\n')).not.toMatch(/Armed|Disarmed|Monday|Tuesday|tick/);
+    expect(await run('http://127.0.0.1:9/drift?clean=1')).toEqual([]);
+  });
+
 }
