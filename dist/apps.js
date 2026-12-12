@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { createSocket } from 'node:dgram';
 import { join } from 'node:path';
 import { runDir } from './findings.js';
 const PIDS = () => join(runDir(), 'apps.pids');
@@ -21,6 +22,23 @@ const commandOf = (pid) => {
         return null;
     }
 };
+const tcpFree = (port) => new Promise((ok) => { const s = createServer(); s.once('error', () => ok(false)); s.listen(port, '0.0.0.0', () => s.close(() => ok(true))); });
+const udpFree = (port) => new Promise((ok) => { const u = createSocket('udp4'); u.once('error', () => { u.close(); ok(false); }); u.bind(port, '0.0.0.0', () => u.close(() => ok(true))); });
+/**
+ * Wait until every listed TCP and UDP port can be bound (a stopped app may hold a UDP port for a moment after its
+ * HTTP port is gone). True when they are all free within `timeout_ms`.
+ */
+export async function portsFree(tcp, udp = [], timeout_ms = 15_000) {
+    const end = Date.now() + timeout_ms;
+    for (;;) {
+        const all = await Promise.all([...tcp.map(tcpFree), ...udp.map(udpFree)]);
+        if (all.every(Boolean))
+            return true;
+        if (Date.now() > end)
+            return false;
+        await new Promise((r) => setTimeout(r, 200));
+    }
+}
 /** Start the app for a scenario on a free port, and remember its process so teardown can stop it. */
 export async function launch(eye, scenario) {
     const app = await eye.start(await freePort(), scenario);
@@ -75,6 +93,21 @@ export function stopStrays() {
  * stop it. A scenario's `after` can call `app.kill()` to take the server away mid-test.
  */
 export async function startProcess(o) {
+    const tries = (o.retries ?? 2) + 1;
+    for (let i = 1;; i++) {
+        await portsFree([o.port], o.udp ?? [], 15_000);
+        try {
+            return await startOnce(o);
+        }
+        catch (e) {
+            // An app that exits at once (a port the last run still held) gets another go; one that never answers does not.
+            if (i >= tries || !/exited with code/.test(String(e)))
+                throw e;
+            await new Promise((r) => setTimeout(r, 1000));
+        }
+    }
+}
+async function startOnce(o) {
     const url = `http://127.0.0.1:${o.port}`;
     const p = spawn(o.command, o.args ?? [], { cwd: o.cwd, env: { ...process.env, PORT: String(o.port), ...o.env }, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';

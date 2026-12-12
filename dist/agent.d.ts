@@ -1,4 +1,14 @@
 import type { Merged } from './findings.js';
+export declare const PROBES: readonly ["screen", "keys", "hover", "axe", "monkey"];
+/** The Playwright projects and environment for one quick check (`watchingeye probe`). */
+export declare function probeRun(check: string, o: {
+    scenario?: string;
+    seed?: number;
+    steps?: number;
+}): {
+    projects: string[];
+    env: Record<string, string>;
+};
 /**
  * The verbs an agent (or a person) drives watchingeye with, from outside: sweep, findings, show, replay and
  * verify. Shared by the CLI and the MCP server. No model runs in here: it reads the run directory and runs
@@ -62,6 +72,16 @@ export declare class Agent {
         exit: number;
         new: string[];
         total: number;
+    }>;
+    /** One check in one scenario, at one width, no shrinking: the findings it made. */
+    probe(check: string, o: {
+        scenario?: string;
+        seed?: number;
+        steps?: number;
+    }): Promise<{
+        output?: string | undefined;
+        exit: number;
+        findings: Merged[];
     }>;
     /**
      * A draft style spec from what the app uses: a route sweep that measures type, spacing, radius and colour on

@@ -5,6 +5,21 @@ import type { Merged } from './findings.js';
 import { placeOf } from './findings.js';
 import { inferStyle, styleYaml, type StyleScan } from './style.js';
 
+export const PROBES = ['screen', 'keys', 'hover', 'axe', 'monkey'] as const;
+
+/** The Playwright projects and environment for one quick check (`watchingeye probe`). */
+export function probeRun(check: string, o: { scenario?: string; seed?: number; steps?: number }): { projects: string[]; env: Record<string, string> } {
+  if (!(PROBES as readonly string[]).includes(check)) throw new Error(`probe: no check named ${check} (screen, keys, hover, axe, monkey)`);
+  const env: Record<string, string> = { WATCHINGEYE_ONLY: check };
+  if (o.scenario) env.WATCHINGEYE_SCENARIOS = o.scenario;
+  env.WATCHINGEYE_NO_SHRINK = '1';
+  if (check === 'monkey') {
+    if (o.seed !== undefined) env.WATCHINGEYE_SEEDS = String(o.seed);
+    if (o.steps !== undefined) env.WATCHINGEYE_MONKEY_STEPS = String(o.steps);
+  }
+  return { projects: [check === 'monkey' ? 'monkey' : 'routes'], env };
+}
+
 /**
  * The verbs an agent (or a person) drives watchingeye with, from outside: sweep, findings, show, replay and
  * verify. Shared by the CLI and the MCP server. No model runs in here: it reads the run directory and runs
@@ -83,6 +98,13 @@ export class Agent {
     // Playwright exits 1 when a test failed (a scenario that threw, a self-test): the sweep itself is suspect.
     const exit = r.status !== 0 ? 2 : fresh.length ? 1 : 0;
     return { exit, new: fresh, total: this.findings().length, ...(r.status !== 0 ? { output: r.output.slice(-4000) } : {}) };
+  }
+
+  /** One check in one scenario, at one width, no shrinking: the findings it made. */
+  async probe(check: string, o: { scenario?: string; seed?: number; steps?: number }) {
+    const run = probeRun(check, o);
+    const r = await this.run(['-c', this.o.config, ...run.projects.flatMap((p) => ['--project', p])], run.env);
+    return { exit: r.status !== 0 ? 2 : 0, findings: this.findings(), ...(r.status !== 0 ? { output: r.output.slice(-4000) } : {}) };
   }
 
   /**

@@ -3,6 +3,23 @@ import { existsSync, readFileSync, symlinkSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { placeOf } from './findings.js';
 import { inferStyle, styleYaml } from './style.js';
+export const PROBES = ['screen', 'keys', 'hover', 'axe', 'monkey'];
+/** The Playwright projects and environment for one quick check (`watchingeye probe`). */
+export function probeRun(check, o) {
+    if (!PROBES.includes(check))
+        throw new Error(`probe: no check named ${check} (screen, keys, hover, axe, monkey)`);
+    const env = { WATCHINGEYE_ONLY: check };
+    if (o.scenario)
+        env.WATCHINGEYE_SCENARIOS = o.scenario;
+    env.WATCHINGEYE_NO_SHRINK = '1';
+    if (check === 'monkey') {
+        if (o.seed !== undefined)
+            env.WATCHINGEYE_SEEDS = String(o.seed);
+        if (o.steps !== undefined)
+            env.WATCHINGEYE_MONKEY_STEPS = String(o.steps);
+    }
+    return { projects: [check === 'monkey' ? 'monkey' : 'routes'], env };
+}
 /** The default runner: `npx playwright test …`, output collected (never on stdout: MCP speaks there). */
 export const playwright = (args, env) => new Promise((done) => {
     const p = spawn('npx', ['playwright', 'test', ...args], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -93,6 +110,12 @@ export class Agent {
         // Playwright exits 1 when a test failed (a scenario that threw, a self-test): the sweep itself is suspect.
         const exit = r.status !== 0 ? 2 : fresh.length ? 1 : 0;
         return { exit, new: fresh, total: this.findings().length, ...(r.status !== 0 ? { output: r.output.slice(-4000) } : {}) };
+    }
+    /** One check in one scenario, at one width, no shrinking: the findings it made. */
+    async probe(check, o) {
+        const run = probeRun(check, o);
+        const r = await this.run(['-c', this.o.config, ...run.projects.flatMap((p) => ['--project', p])], run.env);
+        return { exit: r.status !== 0 ? 2 : 0, findings: this.findings(), ...(r.status !== 0 ? { output: r.output.slice(-4000) } : {}) };
     }
     /**
      * A draft style spec from what the app uses: a route sweep that measures type, spacing, radius and colour on

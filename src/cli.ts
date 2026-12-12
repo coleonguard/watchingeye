@@ -13,6 +13,7 @@ const HELP = `watchingeye: tells you when your UI lies, and hands you a test tha
   watchingeye show <id> [--json]
   watchingeye replay <id>                                       run its minimal replay spec: gone (0), shows (1), did not run (2)
   watchingeye verify <id>                                       exit 0 gone, 1 still there, 2 not checked
+  watchingeye probe <check> [--scenario s] [--seed n] [--steps n]   one check (screen, keys, hover, axe, monkey) in one scenario, fast
   watchingeye style --infer [--scenarios a,b] [--write file]   a draft style.yaml from what the app uses
   watchingeye mcp                                               the same verbs as an MCP server on stdio
 
@@ -43,6 +44,9 @@ const kind = opt('kind');
 const json = has('json');
 const infer = has('infer');
 const writeTo = opt('write');
+const scenario = opt('scenario');
+const seed = opt('seed');
+const steps = opt('steps');
 const fresh = has('new');
 const [verb, id] = argv;
 const agent = new Agent({ out, config });
@@ -54,6 +58,12 @@ async function main(): Promise<number> {
       if (!existsSync(config)) { say(`no config at ${config}: pass --config`); return 2; }
       const r = await agent.sweep({ scenarios, kinds });
       say(r);
+      return r.exit;
+    }
+    case 'probe': {
+      if (!existsSync(config)) { say(`no config at ${config}: pass --config`); return 2; }
+      const r = await agent.probe(id ?? '', { scenario, seed: seed ? Number(seed) : undefined, steps: steps ? Number(steps) : undefined }).catch((e: Error) => ({ exit: 2, findings: [], output: e.message }));
+      if (json) say(r); else { for (const f of r.findings) say(`${f.id}  ${f.severity.padEnd(6)} ${f.kind}  ${f.selector ?? ''}  ${f.message}`.slice(0, 300)); if ('output' in r && r.output) say(r.output); }
       return r.exit;
     }
     case 'findings': {

@@ -1,6 +1,11 @@
 import type { App, Eye, Scenario } from './config.js';
 /** A port nothing is listening on right now. */
 export declare function freePort(): Promise<number>;
+/**
+ * Wait until every listed TCP and UDP port can be bound (a stopped app may hold a UDP port for a moment after its
+ * HTTP port is gone). True when they are all free within `timeout_ms`.
+ */
+export declare function portsFree(tcp: number[], udp?: number[], timeout_ms?: number): Promise<boolean>;
 /** Start the app for a scenario on a free port, and remember its process so teardown can stop it. */
 export declare function launch<A extends App, S extends Scenario<A>>(eye: Eye<A, S>, scenario: S): Promise<A>;
 /**
@@ -29,6 +34,10 @@ export type StartProcessOptions = {
     env?: NodeJS.ProcessEnv;
     /** How long to wait for the app to answer (default 30 s). */
     timeout_ms?: number;
+    /** UDP ports the app binds (CoAP, say): waited for until free before it starts, like its TCP port. */
+    udp?: number[];
+    /** Start again an app that exits before it answers, this many times (default 2). */
+    retries?: number;
 };
 /**
  * Start an app as a child process for `Eye.start`: waits until http://127.0.0.1:<port><ready> answers, fails

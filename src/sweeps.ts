@@ -35,7 +35,9 @@ const truthFor = <A extends App>(eye: Eye<A, Scenario<A>>, app: A) => (eye.evide
 
 /** Every scenario, every page it names, at each width: screenshot, rules, axe, keyboard, baseline diff. */
 export function routes<A extends App, S extends Scenario<A>>(eye: Eye<A, S>) {
-  const viewports = eye.viewports ?? DEFAULT_VIEWPORTS;
+  // `watchingeye probe` runs one check: at one width, with only that check.
+  const only = process.env.WATCHINGEYE_ONLY;
+  const viewports = only ? (eye.viewports ?? DEFAULT_VIEWPORTS).slice(0, 1) : eye.viewports ?? DEFAULT_VIEWPORTS;
   for (const sc of picked(eye.scenarios)) {
     test(`${sc.name}: ${sc.about}`, async ({ browser }) => {
       test.setTimeout(300_000);
@@ -46,17 +48,16 @@ export function routes<A extends App, S extends Scenario<A>>(eye: Eye<A, S>) {
           const ctx = await browser.newContext({ viewport: vp });
           const page = await ctx.newPage();
           const name = `routes@${vp.width}`;
-          const obs = await observe(page, eye, { scenario: sc.name, test: name, noPass: sc.noPass, baseline: true, truth: truthFor(eye, app), expected: sc.expected });
+          const obs = await observe(page, eye, { scenario: sc.name, test: name, noPass: sc.noPass, baseline: !only, truth: truthFor(eye, app), expected: sc.expected, ...(only && only !== 'axe' ? { axe: false } : {}) });
           await openAndWait(page, openUrl(app, paths[0]), eye);
           for (const p of paths) {
             if (p !== paths[0]) await openAndWait(page, `${app.url}${p}`, eye);
             await obs.snap();
-            await keyboardWalk(page, { scenario: sc.name, test: name });
-            await obs.snap();
+            if (!only || only === 'keys') { await keyboardWalk(page, { scenario: sc.name, test: name }); await obs.snap(); }
             // Words shown only on hover must be reachable by keyboard (once per page, at the first width).
-            if (vp === viewports[0] && eye.hover !== false) { await hoverWalk(page, { scenario: sc.name, test: name }, eye.hover?.max ?? 40, (eye.tipAttrs ?? ['data-tip', 'title']).filter((a) => a !== 'aria-label')); await obs.snap(); }
+            if (vp === viewports[0] && eye.hover !== false && (!only || only === 'hover')) { await hoverWalk(page, { scenario: sc.name, test: name }, eye.hover?.max ?? 40, (eye.tipAttrs ?? ['data-tip', 'title']).filter((a) => a !== 'aria-label')); await obs.snap(); }
           }
-          if (eye.discover && vp === viewports[0]) await discover(page, app, paths, eye, { scenario: sc.name, test: name }, obs);
+          if (eye.discover && vp === viewports[0] && !only) await discover(page, app, paths, eye, { scenario: sc.name, test: name }, obs);
           // After the pages are open: stop the server and so on, then look again even if nothing seems to change.
           if (sc.after && vp === viewports[viewports.length - 1]) { await sc.after(app); await page.waitForTimeout(4000); await obs.snap(true); }
           await obs.done();
