@@ -40,7 +40,7 @@ jobs:
       - name: self-test and the example sweep
         run: pnpm example
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with: { name: example-run, path: .watchingeye/run/, include-hidden-files: true, if-no-files-found: ignore }
 
   # Each demo app is swept in its own job and judged by its expect.mjs: every planted bug found, nothing
@@ -61,7 +61,7 @@ jobs:
       - name: judge ${{ matrix.demo }}
         run: node demos/${{ matrix.demo }}/expect.mjs
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: demo-${{ matrix.demo }}
           path: demos/${{ matrix.demo }}/.watchingeye/run/
