@@ -401,10 +401,10 @@ export function selftest<A extends App, S extends Scenario<A>>(eye: Eye<A, S> | 
 
   test('the keyboard walk flags a control with no focus mark and passes one whose wrapper marks it, or that draws its mark inside (an SVG control)', async ({ page: p }) => {
     const html = page(`<button id="bare">Bare</button><div class="wrap"><textarea id="marked"></textarea></div>
-      <svg width="60" height="60" viewBox="0 0 6 6"><g id="dot" tabindex="0" role="button" aria-label="Drawn dot"><circle class="hit" cx="3" cy="3" r="2.5"/><circle cx="3" cy="3" r="1"/></g></svg>`, `
+      <svg width="60" height="60" viewBox="0 0 6 6"><g id="dot" tabindex="0" role="button" aria-label="Drawn dot"><circle class="hit" cx="3" cy="3" r="2.5"/><circle cx="3" cy="3" r="1"/></g><g id="door" tabindex="0" role="img" aria-label="Door: closed"><line class="hit" x1="0.5" y1="5" x2="5.5" y2="5" stroke-width=".6"/></g></svg>`, `
       button, textarea, g { outline: none; }
       .wrap { border: 1px solid ${c.line}; transition: border-color .3s; } .wrap:focus-within { border-color: ${c.mark}; }
-      .hit { fill: transparent; stroke: transparent; } #dot:focus-visible .hit { stroke: ${c.mark}; stroke-width: .3; }`);
+      .hit { fill: transparent; stroke: transparent; } #dot:focus-visible .hit, #door:focus-visible .hit { stroke: ${c.mark}; stroke-width: .3; }`);
     await p.route('**/keys', (r) => r.fulfill({ contentType: 'text/html', body: html }));
     await p.goto('http://127.0.0.1:9/keys');
     await keyboardWalk(p, { scenario: 'selftest', test: 'keys' }, 5);

@@ -176,7 +176,9 @@ export async function keyboardWalk(page, base, stops = 40) {
             boxes.forEach((e, k) => { e.style.transition = saved[k]; });
             const label = (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40);
             const sel = `${el.tagName.toLowerCase()}${el.className && typeof el.className === 'string' ? '.' + el.className.split(/\s+/).slice(0, 2).join('.') : ''}${label ? `["${label}"]` : ''}`;
-            const visible = r.width > 1 && r.height > 1 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+            // A drawn line has no height of its own (geometry, not stroke): a line in an SVG is as thick as it is drawn.
+            const thin = el instanceof SVGElement && (r.width > 1 || r.height > 1) && [el, ...el.querySelectorAll('*')].some((x) => x instanceof SVGGeometryElement && parseFloat(getComputedStyle(x).strokeWidth) > 0);
+            const visible = (thin || (r.width > 1 && r.height > 1)) && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
             return { where: sel, ring, visible, box: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) } };
         });
         if (f.where === 'body') {
