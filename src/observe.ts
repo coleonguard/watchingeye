@@ -43,8 +43,12 @@ type Ctx = { o: ObserveOptions; looks: Looks; pal: Palette; secrets: string[]; n
 const id = (...parts: string[]) => createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 12);
 
 export function inPageOptions(looks: Looks): InPageOptions {
-  const pass = looks.evidence?.pass ? parseColor(looks.evidence.pass) : null;
+  const ev = looks.evidence;
+  const passHex = ev?.verdicts?.pass ?? ev?.pass;
+  const pass = passHex ? parseColor(passHex) : null;
+  const verdicts = Object.entries(ev?.verdicts ?? {}).flatMap(([name, hex]) => { const c = hex ? parseColor(hex) : null; return c ? [{ name, r: c.r, g: c.g, b: c.b }] : []; });
   return {
+    verdicts,
     ignore: (looks.ignore ?? []).join(', '),
     pass: pass ? { r: pass.r, g: pass.g, b: pass.b } : null,
     scopeAttr: looks.evidence?.scopeAttr ?? null,
@@ -215,7 +219,7 @@ async function capture(page: Page, sig: string, ctx: Ctx, add: Add, pre?: Seen) 
   for (const d of m.modalLeaks ?? []) add({ ...at, source: 'invariants', kind: 'modal-leak', severity: 'medium', selector: d.selector, box: d.box, message: `Dialog "${d.label}" says aria-modal, but the page around it still takes clicks (no backdrop, nothing inert)` });
   for (const i of m.brokenImages) add({ ...at, source: 'invariants', kind: 'broken-image', severity: 'high', selector: i.selector, box: i.box, message: `Image did not load: ${i.src}` });
   if (o.noPass) for (const p of m.pass) add({ ...at, source: 'invariants', kind: 'pass-without-evidence', severity: 'high', selector: p.selector, box: p.box, message: `Pass colour on "${p.text}" in a scenario with no evidence` });
-  else if (o.truth && m.pass.length) {
+  else if (o.truth && (m.pass.length || m.marks?.some((k) => k.verdict !== 'pass'))) {
     // Read before and after: a check that finished in between is not a lie, so only flag what both readings contradict.
     const after = await readTruth();
     const [t1, t2] = [truthBefore ?? {}, after ?? {}];
@@ -228,7 +232,7 @@ async function capture(page: Page, sig: string, ctx: Ctx, add: Add, pre?: Seen) 
       if (!scope) continue;
       if (!truthBefore || !after) continue;
       // Which checks this mark speaks for: those named near it, or the only check its scope has.
-      const named = (t: Truth) => { const all = Object.entries(t[scope] ?? {}); const hit = all.filter(([id, v]) => new RegExp(`\\b(${esc(id)}|${esc(v.title)})\\b`, 'i').test(p.context)); return hit.length ? hit : all.length === 1 ? all : []; };
+      const named = (t: Truth) => { if (p.check) { const v = t[scope]?.[p.check]; return v ? [[p.check, v] as [string, typeof v]] : []; } const all = Object.entries(t[scope] ?? {}); const hit = all.filter(([id, v]) => new RegExp(`\\b(${esc(id)}|${esc(v.title)})\\b`, 'i').test(p.context)); return hit.length ? hit : all.length === 1 ? all : []; };
       if (!named(t1).length && !named(t2).length) {
         const why = t2[scope] ? `none of its checks (${Object.values(t2[scope]!).map((v) => v.title).join(', ')}) is named near it` : 'the app reports no checks for that scope';
         add({ ...at, source: 'invariants', kind: 'pass-unmatched', severity: p.scope ? 'medium' : 'low', selector: p.selector, box: p.box, message: `Pass colour on "${p.text.slice(0, 40)}" on ${scope}, but nothing backs it: ${why}` });
@@ -238,7 +242,24 @@ async function capture(page: Page, sig: string, ctx: Ctx, add: Add, pre?: Seen) 
       const both = lies(t1).filter(([id]) => lies(t2).some(([j]) => j === id));
       for (const [id, v] of both) add({ ...at, source: 'invariants', kind: 'pass-not-backed', severity: 'high', selector: p.selector, box: p.box, message: `Pass colour for ${v.title} on ${scope}, but the app says ${v.stale ? 'its result is stale' : v.verdict} (near "${p.context.slice(0, 50)}")`, extra: { check: id } });
     }
+    // Marks in the other verdict colours: better than the truth is high, worse is medium, a stale result shown as known is medium.
+    if (truthBefore && after) {
+      const RANK: Record<string, number> = { fail: 0, unknown: 1, warn: 2, pass: 3 };
+      for (const k of (m.marks ?? []).filter((x) => x.verdict !== 'pass')) {
+        const scope = k.scope ?? here;
+        if (!scope) continue;
+        const pick = (t: Truth) => { if (k.check) { const v = t[scope]?.[k.check]; return v ? [[k.check, v] as const] : []; } const all = Object.entries(t[scope] ?? {}); const hit = all.filter(([id, v]) => new RegExp(`\\b(${esc(id)}|${esc(v.title)})\\b`, 'i').test(k.context)); return hit.length ? hit : all.length === 1 ? all : []; };
+        const judge = (t: Truth) => pick(t).flatMap(([id, v]) => {
+          if (v.stale) return k.verdict === 'unknown' ? [] : [{ id, v, sev: 'medium' as const, why: 'its result is stale' }];
+          if (v.verdict === k.verdict || k.verdict === 'unknown') return [];
+          return [{ id, v, sev: (RANK[k.verdict] ?? 1) > (RANK[v.verdict] ?? 1) ? ('high' as const) : ('medium' as const), why: `the app says ${v.verdict}` }];
+        });
+        const j2 = judge(after);
+        for (const x of judge(truthBefore).filter((x) => j2.some((y) => y.id === x.id))) add({ ...at, source: 'invariants', kind: 'verdict-mismatch', severity: x.sev, selector: k.selector, box: k.box, message: `${k.verdict} colour for ${x.v.title} on ${scope}, but ${x.why}`, extra: { check: x.id, shown: k.verdict } });
+      }
+    }
   }
+  for (const t of m.tiny ?? []) add({ ...at, source: 'invariants', kind: 'tiny-text', severity: 'medium', selector: t.selector, box: t.box, message: `"${t.text}" is drawn ${t.px}px tall: too small to read` });
   checkClaims(m, ctx, add, at, truthBefore, looks.evidence?.scopeOf?.(new URL(page.url())));
   // The declared style: type, spacing and radius off its scales. And what is in use, for `style --infer`.
   if (m.style && looks.style && typeof looks.style === 'object') checkStyle(m.style, looks.style, (f) => add({ ...at, ...f }));

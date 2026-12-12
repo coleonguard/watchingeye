@@ -66,6 +66,24 @@ export type Seen = {
         box: Box;
         scope?: string;
         context: string;
+        check?: string;
+    }[];
+    /** Marks in any verdict colour (pass included), and the check they name with data-eye-check. */
+    marks?: {
+        verdict: string;
+        selector: string;
+        text: string;
+        box: Box;
+        scope?: string;
+        context: string;
+        check?: string;
+    }[];
+    /** Text drawn smaller than 9 px on screen. */
+    tiny?: {
+        selector: string;
+        text: string;
+        px: number;
+        box: Box;
     }[];
     /** Text that claims something in words: success ("All systems operational"), a count ("7 of 8 healthy"), freshness ("updated just now"). */
     claims: {
@@ -103,6 +121,13 @@ export type InPageOptions = {
         g: number;
         b: number;
     } | null;
+    /** A colour per verdict (pass included): marks drawn in one are checked against the truth. */
+    verdicts?: {
+        name: string;
+        r: number;
+        g: number;
+        b: number;
+    }[];
     /** Attribute naming the scope a pass mark is about. */
     scopeAttr: string | null;
     /** Attributes holding a hover tip, in the order they are read. */

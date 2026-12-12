@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { hsl, palette, parseColor } from './color.js';
 import type { App, Eye, Scenario, Truth } from './config.js';
-import { keyboardWalk, monkey } from './drive.js';
+import { hoverWalk, keyboardWalk, monkey } from './drive.js';
 import { type Finding, findings } from './findings.js';
 import { type Looks, observe } from './observe.js';
 import { Prober, snap } from './probes.js';
@@ -671,6 +671,67 @@ export function selftest<A extends App, S extends Scenario<A>>(eye: Eye<A, S> | 
     expect(bad.some((x) => x.startsWith('undo-differs') && x.includes('Milk')), bad.join('\n')).toBe(true);
     expect(bad.join('\n')).not.toMatch(/Armed|Disarmed|Monday|Tuesday|tick/);
     expect(await run('http://127.0.0.1:9/drift?clean=1')).toEqual([]);
+  });
+
+
+  test('inside a drawing, spacing and corners are not held to the scales; text drawn too small to read is flagged anywhere', async ({ page: p }) => {
+    const spec = { colors: { ground: eye.theme.ground }, type: { families: ['Arial'], sizes: [14, 20], weights: [400, 700] }, space: [8, 16], radii: [4] };
+    const html = page(`<h1>Chart</h1>
+      <div data-eye-drawing id="bars"><div class="bar">A</div><div class="bar">B</div></div>
+      <svg viewBox="0 0 100 20" width="500" height="100"><rect x="1" y="1" width="20" height="10" rx="3" fill="${c.surface}"/><text id="ok-label" x="25" y="8" font-size="3">Readable label</text><text id="tiny" x="60" y="8" font-size="1">Tiny label</text></svg>`,
+      `body, h1 { font: 400 14px Arial; } h1 { font-size: 20px; margin: 16px 0; } text { font-family: Arial; } .bar { padding: 3px 5px; margin: 3px; border-radius: 9px; background: ${c.surface}; font-size: 11px; }`);
+    await p.route('http://127.0.0.1:9/drawing', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const obs = await observe(p, { ...looks, style: spec }, { scenario: 'selftest', test: 'drawing', axe: false });
+    await p.goto('http://127.0.0.1:9/drawing');
+    await p.waitForTimeout(300);
+    await obs.done();
+    const got = mine('drawing').filter((f) => f.source === 'style' || f.kind === 'tiny-text').map((f) => `${f.kind} ${f.selector}`).sort();
+    expect(got).toEqual(['tiny-text text#tiny']);
+  });
+
+  test('words shown only on hover must be reachable by keyboard: by focus, or in the control\'s name or description', async ({ page: p }) => {
+    const html = page(`<h1>Plan</h1>
+      <span id="titled" title="Kitchen motion sensor">Kitchen</span>
+      <button id="btn-titled" title="Arm the system">Arm</button>
+      <div id="zone" class="hov">Hall</div><div class="card" id="zone-tip">Hall: motion 2 min ago</div>
+      <button id="good" class="hov">Lock</button><div class="card" id="good-tip">Front door lock: verified</div>
+      <svg width="60" height="60"><g id="dot" class="hov" tabindex="0" role="button" aria-label="Speaker: no response"><circle cx="30" cy="30" r="20" fill="${c.mark}"/></g></svg><div class="card" id="dot-tip">Speaker: no response</div>
+      <script>
+        for (const el of document.querySelectorAll('.hov')) {
+          const tip = document.getElementById(el.id + '-tip');
+          el.addEventListener('mouseenter', () => { tip.style.display = 'block'; });
+          el.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+          if (el.id === 'good') { el.addEventListener('focus', () => { tip.style.display = 'block'; }); el.addEventListener('blur', () => { tip.style.display = 'none'; }); }
+        }
+      </script>`, `.card { display: none; position: absolute; top: 200px; left: 200px; background: ${c.surface}; } #zone { cursor: pointer; width: 80px; }`);
+    await p.route('http://127.0.0.1:9/hover', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    await p.goto('http://127.0.0.1:9/hover');
+    await hoverWalk(p, { scenario: 'selftest', test: 'hover' });
+    const got = mine('hover').filter((f) => f.kind === 'hover-only').map((f) => f.selector ?? '').sort();
+    expect(got).toEqual([expect.stringContaining('div#zone'), expect.stringContaining('span#titled')]);
+  });
+
+  test('every verdict colour is checked against the truth, on text and on drawn shapes, matched by data-eye-check', async ({ page: p }) => {
+    test.skip(!pass, 'this eye has no pass colour');
+    const warn = '#D9B76E', fail = '#E5675F';
+    const v: Looks = { ...looks, evidence: { verdicts: { pass: pass!, warn, fail }, scopeAttr: 'data-scope' } };
+    const html = page(`<div data-scope="p/v">
+      <span data-eye-check="health" style="color:${warn}">Health</span>
+      <span data-eye-check="link" style="color:${warn}">Link</span>
+      <span data-eye-check="disk" style="color:${warn}">Disk</span>
+      <span data-eye-check="power" style="color:${fail}">Power</span>
+      <svg width="80" height="40"><circle data-eye-check="health" cx="10" cy="10" r="8" fill="${warn}"/><circle data-eye-check="link" cx="40" cy="10" r="8" fill="${pass}"/></svg>
+      </div>`);
+    await p.route('http://127.0.0.1:9/verdicts', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const truth = async (): Promise<Truth> => ({ 'p/v': {
+      health: { verdict: 'warn', stale: false, title: 'Health' }, link: { verdict: 'fail', stale: false, title: 'Link' },
+      disk: { verdict: 'pass', stale: true, title: 'Disk' }, power: { verdict: 'pass', stale: false, title: 'Power' } } });
+    const obs = await observe(p, v, { scenario: 'selftest', test: 'verdicts', truth, axe: false });
+    await p.goto('http://127.0.0.1:9/verdicts');
+    await p.waitForTimeout(600);
+    await obs.done();
+    const got = mine('verdicts').filter((f) => /verdict-mismatch|pass-not-backed|pass-unmatched/.test(f.kind)).map((f) => `${f.kind} ${f.severity} ${(f.extra as { check?: string } | undefined)?.check ?? ''}`).sort();
+    expect(got).toEqual(['pass-not-backed high link', 'verdict-mismatch high link', 'verdict-mismatch medium disk', 'verdict-mismatch medium power']);
   });
 
 }

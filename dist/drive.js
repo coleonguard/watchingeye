@@ -19,6 +19,103 @@ export async function readyAgain(page, eye) {
  * Tab through the page: every stop should be a visible element with a visible focus mark. Reports the stops
  * that are not, once each.
  */
+/**
+ * Hover what may show a tip, and check that its words are also reachable by keyboard: the element (or the control
+ * around it) takes focus and focus shows them, or its accessible name or description holds them. Words shown only
+ * on hover are `hover-only`. A title attribute counts as shown on hover.
+ */
+export async function hoverWalk(page, base, max = 40, tipAttrs = ['data-tip', 'title']) {
+    const n = await page.evaluate(({ max, tipAttrs }) => {
+        const shown = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none' && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
+        const sel = ['button', 'a[href]', '[role=button]', '[role=img]', '[tabindex]', 'svg g[aria-label]', ...tipAttrs.map((a) => `[${a}]`)].join(', ');
+        const cands = [...document.querySelectorAll(`${sel}, svg *, body *`)].filter((el) => {
+            if (!shown(el) || el.closest('[data-eye-ignore]'))
+                return false;
+            if (el.matches(sel))
+                return true;
+            // Anything that says it reacts to the pointer (a zone in a plan, a bar in a chart).
+            const c = getComputedStyle(el).cursor;
+            return (c === 'pointer' || c === 'help') && !el.parentElement?.closest('[data-eye-hover-c]') && (el.setAttribute('data-eye-hover-c', '1'), true);
+        });
+        // One of each kind first (by tag, role and class), so a plan with 40 dots does not use the whole budget.
+        const kind = (el) => `${el.tagName}.${el.getAttribute('role') ?? ''}.${typeof el.className === 'string' ? el.className : el.className.baseVal}`;
+        const firsts = [], rest = [], kinds = new Set();
+        for (const el of cands) {
+            const k = kind(el);
+            if (kinds.has(k))
+                rest.push(el);
+            else {
+                kinds.add(k);
+                firsts.push(el);
+            }
+        }
+        const picked = [...firsts, ...rest].slice(0, max);
+        picked.forEach((el, i) => el.setAttribute('data-eye-hover', String(i)));
+        return picked.length;
+    }, { max, tipAttrs }).catch(() => 0);
+    const visible = () => page.evaluate(() => {
+        const out = new Set();
+        const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+            const el = t.parentElement;
+            const txt = (t.textContent ?? '').replace(/\s+/g, ' ').trim();
+            if (!el || txt.length < 3)
+                continue;
+            const r = el.getBoundingClientRect();
+            const s = getComputedStyle(el);
+            if (r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05)
+                out.add(txt);
+        }
+        return [...out];
+    }).catch(() => []);
+    const words = (t) => t.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1);
+    const covers = (have, want) => { const h = new Set(words(have)); const w = words(want); return w.length > 0 && w.filter((x) => h.has(x)).length / w.length >= 0.6; };
+    let reported = 0;
+    for (let i = 0; i < n && reported < 10; i++) {
+        const el = page.locator(`[data-eye-hover="${i}"]`).first();
+        const info = await el.evaluate((e, tipAttrs) => {
+            const name = (x) => !x ? '' : x.getAttribute('aria-label') ?? ((x.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? '').join(' ') || (x.textContent ?? ''));
+            const desc = (x) => !x ? '' : `${(x.getAttribute('aria-describedby') ?? '').split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? '').join(' ')} ${x.getAttribute('title') ?? ''}`;
+            const ctl = e.closest('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"]), [role=button], [role=link]');
+            const focusable = !!ctl && (ctl.tabIndex >= 0 || ctl.matches('button, a[href], input, select, textarea'));
+            const tip = tipAttrs.map((a) => e.getAttribute(a)).find((v) => v) ?? '';
+            const sel = `${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ''}${typeof e.className === 'string' && e.className ? `.${e.className.split(/\s+/)[0]}` : ''}`;
+            return { focusable, said: `${name(e)} ${desc(e)} ${ctl && ctl !== e ? `${name(ctl)} ${desc(ctl)}` : ''}`, tip, sel };
+        }, tipAttrs).catch(() => null);
+        if (!info)
+            continue;
+        const before = new Set(await visible());
+        const box = await el.boundingBox().catch(() => null);
+        if (!box)
+            continue;
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.waitForTimeout(250);
+        const shownNow = (await visible()).filter((t) => !before.has(t));
+        await page.mouse.move(0, 0);
+        await page.waitForTimeout(150);
+        const onHover = [...shownNow, info.tip].filter(Boolean).join(' ').trim();
+        // Words already on the page, or (for a control that takes focus) in its name or description, are reachable.
+        if (!onHover || covers([...before].join(' '), onHover) || (info.focusable && covers(info.said, onHover)))
+            continue;
+        let reached = false;
+        if (info.focusable) {
+            const pre = new Set(await visible());
+            await el.evaluate((e) => { const c = e.closest('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"]), [role=button], [role=link]') ?? e; c.focus({ focusVisible: true }); }).catch(() => undefined);
+            await page.waitForTimeout(250);
+            const onFocus = (await visible()).filter((t) => !pre.has(t)).join(' ');
+            await el.evaluate((e) => document.activeElement?.blur?.()).catch(() => undefined);
+            reached = covers(`${onFocus} ${info.said}`, onHover) || (!!info.tip && !shownNow.length);
+        }
+        if (reached)
+            continue;
+        reported++;
+        record.finding({ ...base, source: 'keyboard', kind: 'hover-only', severity: 'medium', url: scrub(page.url()), selector: info.sel, message: `Hovering ${info.sel} shows "${onHover.slice(0, 80)}", but ${info.focusable ? 'focus does not show it and its name does not say it' : 'it cannot take focus and its name does not say it'}: a keyboard user cannot get it` });
+    }
+    await page.evaluate(() => { for (const el of document.querySelectorAll('[data-eye-hover], [data-eye-hover-c]')) {
+        el.removeAttribute('data-eye-hover');
+        el.removeAttribute('data-eye-hover-c');
+    } }).catch(() => undefined);
+}
 export async function keyboardWalk(page, base, stops = 40) {
     const seen = new Set();
     for (let i = 0; i < stops; i++) {

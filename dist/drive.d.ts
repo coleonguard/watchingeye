@@ -12,6 +12,12 @@ export declare function readyAgain(page: Page, eye?: Pick<Eye, 'ready'>): Promis
  * Tab through the page: every stop should be a visible element with a visible focus mark. Reports the stops
  * that are not, once each.
  */
+/**
+ * Hover what may show a tip, and check that its words are also reachable by keyboard: the element (or the control
+ * around it) takes focus and focus shows them, or its accessible name or description holds them. Words shown only
+ * on hover are `hover-only`. A title attribute counts as shown on hover.
+ */
+export declare function hoverWalk(page: Page, base: Pick<Finding, 'scenario' | 'test'>, max?: number, tipAttrs?: string[]): Promise<void>;
 export declare function keyboardWalk(page: Page, base: Pick<Finding, 'scenario' | 'test'>, stops?: number): Promise<void>;
 /** A small seeded random generator, so a monkey run can be replayed. */
 export declare function rng(seed: number): () => number;

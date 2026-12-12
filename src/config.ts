@@ -57,6 +57,12 @@ export interface Theme {
 export interface Evidence<A extends App = App> {
   /** The colour that claims success. Every mark drawn in it must be backed. Leave out to check only claims in words. */
   pass?: string;
+  /**
+   * A colour per verdict (pass, warn, fail, unknown). Every mark drawn in one is checked against the truth: a mark
+   * better than the truth is high, worse is medium, and a stale result shown in a known verdict colour is medium.
+   * `pass` here replaces the `pass` above. Elements (or an ancestor) may name their check: data-eye-check="health".
+   */
+  verdicts?: Partial<Record<'pass' | 'warn' | 'fail' | 'unknown', string>>;
   /** What the app's API says, read just before and just after each screenshot. */
   truth?(app: A): Promise<Truth>;
   /** The attribute on an element (or an ancestor) naming the scope a mark is about. */
@@ -106,6 +112,8 @@ export interface Eye<A extends App = App, S extends Scenario<A> = Scenario<A>> {
    * `broken-link`. Off by default.
    */
   discover?: boolean | { max?: number; keep?: string[] };
+  /** The hover walk: words shown only on hover must be reachable by keyboard. Up to `max` elements per page (default 40); false to skip. */
+  hover?: false | { max?: number };
   /** Checks across actions the monkey runs: reload, focus return, drag count, undo, and (opt-in) double submit. */
   probes?: ProbeOptions;
   /** Window sizes for the route sweep (default 1440×900 and 1024×700). */

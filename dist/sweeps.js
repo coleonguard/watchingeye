@@ -4,7 +4,7 @@ import { join, relative } from 'node:path';
 import { launch, openUrl } from './apps.js';
 import { DEFAULT_VIEWPORTS, flag, picked, scrub } from './config.js';
 import { explorbotBin, qaAgentBin, runExplorbot, runQaAgent } from './crawlers.js';
-import { keyboardWalk, monkey, openAndWait, readyAgain } from './drive.js';
+import { hoverWalk, keyboardWalk, monkey, openAndWait, readyAgain } from './drive.js';
 import { Prober } from './probes.js';
 import { Graph } from './coverage.js';
 import { findings, record, runDir, stableId } from './findings.js';
@@ -46,6 +46,11 @@ export function routes(eye) {
                         await obs.snap();
                         await keyboardWalk(page, { scenario: sc.name, test: name });
                         await obs.snap();
+                        // Words shown only on hover must be reachable by keyboard (once per page, at the first width).
+                        if (vp === viewports[0] && eye.hover !== false) {
+                            await hoverWalk(page, { scenario: sc.name, test: name }, eye.hover?.max ?? 40, (eye.tipAttrs ?? ['data-tip', 'title']).filter((a) => a !== 'aria-label'));
+                            await obs.snap();
+                        }
                     }
                     if (eye.discover && vp === viewports[0])
                         await discover(page, app, paths, eye, { scenario: sc.name, test: name }, obs);

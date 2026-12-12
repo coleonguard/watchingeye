@@ -5,7 +5,7 @@ export { compare, loadHistory, saveRun, type Diff, type RunRecord } from './hist
 export { factsFrom, countClaims, claimedAge_ms, successWords, DEFAULT_PASS_WORDS, type Fact, type Verdict, type CountClaim } from './facts.js';
 export { at, play, ddmin, specFor, reproduce, eyeOf, type Step, type Target } from './replay.js';
 export { observe, inPageOptions, within, CAPTURE_MS, type ObserveOptions, type Observer, type Looks } from './observe.js';
-export { keyboardWalk, monkey, openAndWait, rng, type MonkeyOptions } from './drive.js';
+export { hoverWalk, keyboardWalk, monkey, openAndWait, rng, type MonkeyOptions } from './drive.js';
 export { freePort, launch, openUrl, startProcess, stopStrays, type StartProcessOptions } from './apps.js';
 export { fromQa, qaNoise, runQaAgent, runExplorbot, qaAgentBin, explorbotBin, type QaFinding } from './crawlers.js';
 export { sweep, routes, monkeys, crawl, KINDS, tag, type Kind, type ReproRecord } from './sweeps.js';

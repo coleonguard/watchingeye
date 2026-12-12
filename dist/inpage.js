@@ -108,6 +108,9 @@ export function installEye(o) {
         return `${place}#${(h >>> 0).toString(36)}`;
     }
     const rgb = (s) => { const m = /rgba?\(([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)(?:[ ,/]+([\d.]+))?/.exec(s); return m ? { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] } : null; };
+    const isVerdict = (s) => { if (!s || !o.verdicts?.length)
+        return null; const c = rgb(s); if (!c || c.a <= 0.3)
+        return null; return o.verdicts.find((v) => Math.abs(c.r - v.r) + Math.abs(c.g - v.g) + Math.abs(c.b - v.b) < 30)?.name ?? null; };
     const isPass = (s) => { const c = rgb(s); return !!o.pass && !!c && c.a > 0.3 && Math.abs(c.r - o.pass.r) + Math.abs(c.g - o.pass.g) + Math.abs(c.b - o.pass.b) < 30; };
     const ownText = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent ?? '').join('').trim();
     const tipOf = (el) => { for (const a of o.tipAttrs) {
@@ -135,7 +138,7 @@ export function installEye(o) {
     function measure() {
         const all = [...document.querySelectorAll('body *')].filter((el) => !el.closest(IGNORE) && shown(el));
         const layers = [...document.querySelectorAll(LAYER)].filter(shown);
-        const seen = { signature: signature(), title: document.title, covered: [], clipped: [], offscreen: [], hscroll: 0, textOverlap: [], colors: [], pass: [], claims: [], brokenImages: [], modalLeaks: [], ignored: [] };
+        const seen = { signature: signature(), title: document.title, covered: [], clipped: [], offscreen: [], hscroll: 0, textOverlap: [], colors: [], pass: [], marks: [], tiny: [], claims: [], brokenImages: [], modalLeaks: [], ignored: [] };
         // Controls something else sits on. A layer over another open layer is always wrong (a tip over a menu);
         // anything else covering a control is wrong unless it is an open layer the person asked for.
         for (const el of all.filter((e) => e.matches(INTERACTIVE))) {
@@ -222,12 +225,27 @@ export function installEye(o) {
             const greyed = () => { for (let p = el; p; p = p.parentElement)
                 if (/grayscale\((1|100%)\)/.test(getComputedStyle(p).filter))
                     return true; return opacity(el) < 0.4; };
-            if (((st.color && text && isPass(st.color)) || isPass(st.backgroundColor) || (parseFloat(st.borderLeftWidth) >= 2 && isPass(st.borderLeftColor))) && !greyed()) {
-                // What the mark is about: the nearest tip or control around it, and the scope it sits in.
+            // Text drawn too small to read, as drawn (an SVG label scales with its drawing).
+            if (text && text.trim().length > 1 && seen.tiny.length < 20) {
+                const ctm = el instanceof SVGGraphicsElement ? el.getScreenCTM() : null;
+                const px = parseFloat(st.fontSize) * (ctm ? Math.hypot(ctm.a, ctm.b) : 1);
+                if (px > 0 && px < 9 && r.width > 2)
+                    seen.tiny.push({ selector: selectorOf(el), text: text.trim().slice(0, 40), px: Math.round(px * 10) / 10, box: box(r) });
+            }
+            // Marks in a verdict colour: text, a background, a left border, or the paint of a drawn shape.
+            const drawnShape = el instanceof SVGGeometryElement || el instanceof SVGTextContentElement;
+            const paints = [text ? st.color : '', st.backgroundColor, parseFloat(st.borderLeftWidth) >= 2 ? st.borderLeftColor : '', drawnShape ? st.fill : '', drawnShape && parseFloat(st.strokeWidth) > 0 && st.stroke !== 'none' ? st.stroke : ''];
+            const verdict = o.verdicts?.length ? paints.map(isVerdict).find(Boolean) ?? null : ((st.color && text && isPass(st.color)) || isPass(st.backgroundColor) || (parseFloat(st.borderLeftWidth) >= 2 && isPass(st.borderLeftColor)) ? 'pass' : null);
+            if (verdict && !greyed()) {
+                // What the mark is about: the check it names, the nearest tip or control around it, and the scope it sits in.
                 const main = o.tipAttrs[0];
-                const around = (main ? el.closest(`[${main}]`)?.getAttribute(main) : '') || el.closest('button, a, li, [role=row], [role=img]')?.textContent || el.parentElement?.textContent || '';
+                const around = (main ? el.closest(`[${main}]`)?.getAttribute(main) : '') || el.closest('[aria-label]')?.getAttribute('aria-label') || el.closest('button, a, li, [role=row], [role=img]')?.textContent || el.parentElement?.textContent || '';
                 const scope = o.scopeAttr ? el.closest(`[${o.scopeAttr}]`)?.getAttribute(o.scopeAttr) ?? undefined : undefined;
-                seen.pass.push({ selector: selectorOf(el), text: (text || (el.textContent ?? '')).trim().slice(0, 60), box: box(r), scope, context: around.replace(/\s+/g, ' ').trim().slice(0, 120) });
+                const check = el.closest('[data-eye-check]')?.getAttribute('data-eye-check') ?? undefined;
+                const mark = { selector: selectorOf(el), text: (text || (el.textContent ?? '') || el.closest('[aria-label]')?.getAttribute('aria-label') || '').trim().slice(0, 60), box: box(r), scope, context: around.replace(/\s+/g, ' ').trim().slice(0, 120), ...(check ? { check } : {}) };
+                seen.marks.push({ verdict, ...mark });
+                if (verdict === 'pass')
+                    seen.pass.push(mark);
             }
             // Claims in words, whatever their colour: read from the element's whole text, so "<b>7</b> of 8 healthy" is one claim.
             if (CLAIM && text && seen.claims.length < 50) {
@@ -308,10 +326,12 @@ export function installEye(o) {
                 const st = getComputedStyle(el);
                 if (st.visibility === 'hidden')
                     continue;
+                // Inside a drawing (SVG, or an element marked data-eye-drawing) sizes, gaps and corners are the drawing's own.
+                const drawing = !!el.closest('svg, [data-eye-drawing]');
                 if (ownText(el)) {
                     // Text in a scaled drawing (an SVG viewBox) is sized in the drawing's units and grows with it: no type scale applies.
                     const ctm = el instanceof SVGGraphicsElement ? el.getScreenCTM() : null;
-                    if (!ctm || Math.abs(Math.hypot(ctm.a, ctm.b) - 1) < 0.01)
+                    if (!drawing || (!el.closest('[data-eye-drawing]') && (!ctm || Math.abs(Math.hypot(ctm.a, ctm.b) - 1) < 0.01)))
                         put('size', st.fontSize, el);
                     put('weight', st.fontWeight, el);
                     put('family', st.fontFamily, el);
@@ -326,6 +346,8 @@ export function installEye(o) {
                     return false;
                 } };
                 const sides = [['padding-top', st.paddingTop], ['padding-right', st.paddingRight], ['padding-bottom', st.paddingBottom], ['padding-left', st.paddingLeft], ['margin-top', st.marginTop], ['margin-right', st.marginRight], ['margin-bottom', st.marginBottom], ['margin-left', st.marginLeft]];
+                if (drawing)
+                    continue;
                 for (const [p, v] of sides)
                     if (v && parseFloat(v) !== 0 && v.endsWith('px') && !(p.startsWith('margin') && auto(p)))
                         put('space', v, el);
