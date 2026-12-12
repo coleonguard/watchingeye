@@ -124,3 +124,12 @@ describe('style spec', () => {
   });
 });
 
+
+describe('style.yaml as a formatter writes it', () => {
+  it('a flow list or map broken over lines (Prettier does this) reads as one, trailing comma and all', () => {
+    const y = parseYaml(`colors:\n  greys:\n    [\n      "#0B0C0D",\n      "#16181B",\n    ]\n  accents: {\n    pass: "#7ACB98",\n    warn: "#D9B76E" }\nspace: [4, 8]\n`) as Record<string, any>;
+    expect(y.colors.greys).toEqual(['#0B0C0D', '#16181B']);
+    expect(y.colors.accents).toEqual({ pass: '#7ACB98', warn: '#D9B76E' });
+    expect(y.space).toEqual([4, 8]);
+  });
+});

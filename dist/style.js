@@ -85,7 +85,37 @@ function scalar(raw) {
 }
 /** Parse the YAML subset a style spec is written in. */
 export function parseYaml(text) {
-    const lines = text.split('\n').map((l) => stripComment(l).replace(/\s+$/, '')).filter((l) => l.trim()).map((l) => ({ indent: l.length - l.trimStart().length, text: l.trim() }));
+    const raw = text.split('\n').map((l) => stripComment(l).replace(/\s+$/, '')).filter((l) => l.trim()).map((l) => ({ indent: l.length - l.trimStart().length, text: l.trim() }));
+    // A flow list or map broken over lines (formatters do this) is one line: join until its brackets close.
+    const depth = (t) => { let d = 0, q = ''; for (const c of t) {
+        if (q) {
+            if (c === q)
+                q = '';
+        }
+        else if (c === '"' || c === "'")
+            q = c;
+        else if (c === '[' || c === '{')
+            d++;
+        else if (c === ']' || c === '}')
+            d--;
+    } return d; };
+    const lines = [];
+    for (let k = 0; k < raw.length; k++) {
+        const l = { ...raw[k] };
+        let d = depth(l.text);
+        while (d > 0 && k + 1 < raw.length) {
+            k++;
+            l.text += ` ${raw[k].text}`;
+            d += depth(raw[k].text);
+        }
+        // "key:" alone, then the flow collection on the next lines: it is the key's value.
+        const prev = lines[lines.length - 1];
+        if (prev && /^[[{]/.test(l.text) && prev.text.endsWith(':') && l.indent > prev.indent) {
+            prev.text += ` ${l.text}`;
+            continue;
+        }
+        lines.push(l);
+    }
     let i = 0;
     const block = (indent) => {
         if (i >= lines.length)
