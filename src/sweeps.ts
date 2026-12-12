@@ -11,7 +11,7 @@ import { hoverWalk, keyboardWalk, monkey, openAndWait, readyAgain } from './driv
 import { Prober } from './probes.js';
 import { Graph } from './coverage.js';
 import { findings, record, runDir, stableId, type Finding } from './findings.js';
-import { play, reproduce, shrink, specFor, type Step } from './replay.js';
+import { play, reproduce, shrink, specFor, type Step, shrinkTime_ms } from './replay.js';
 import { observe } from './observe.js';
 import { selftest } from './selftest.js';
 
@@ -112,7 +112,7 @@ export function monkeys<A extends App, S extends Scenario<A>>(eye: Eye<A, S>) {
           const sh = eye.monkey?.shrink;
           if (sh !== false && !flag('WATCHINGEYE_NO_SHRINK')) {
             const budget = { max: sh?.max ?? 3, replays: sh?.replays ?? 40, seconds: sh?.seconds ?? 120, parallel: sh?.parallel ?? 3 };
-            test.setTimeout(600_000 + budget.max * (budget.seconds + 30) * 1000);
+            test.setTimeout(600_000 + shrinkTime_ms(budget));
             await shrinkFound(browser, eye, sc, `monkey#${seed}`, did, budget, tape);
           }
         } finally { await stop(); }

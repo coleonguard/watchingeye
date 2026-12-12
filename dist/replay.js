@@ -121,6 +121,11 @@ export async function ddmin(items, fails, budget, parallel = 1) {
     return { items: cur, tries };
 }
 /**
+ * The longest shrinking can take. Each problem gets two rounds of `seconds`, live and then on the recorded tape, and the
+ * replay under way when a round ends still finishes (up to 30 s).
+ */
+export const shrinkTime_ms = (b) => b.max * 2 * (b.seconds + 30) * 1000;
+/**
  * Shrink a sequence that showed a problem: replay it whole (and once more, slowly, if it did not show: timing),
  * then the last 1, 2, 4, … steps (the cause is usually just before the finding), then ddmin on what is left.
  * `shows(xs, slow)` replays xs in a fresh app; `slow` asks for a slower pace.

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { ddmin, eyeOf, shrink, specFor, type Step } from '../src/replay.js';
+import { ddmin, eyeOf, shrink, shrinkTime_ms, specFor, type Step } from '../src/replay.js';
 
 describe('shrinking a sequence of actions (ddmin)', () => {
+  it('reserves time for both rounds of every problem, live and on the tape', () => {
+    expect(shrinkTime_ms({ max: 3, seconds: 120 })).toBeGreaterThanOrEqual(3 * (120 + 120) * 1000);
+  });
+
   const needs = (...want: number[]) => async (xs: number[]) => want.every((w) => xs.includes(w));
 
   it('finds the two steps that matter out of sixteen', async () => {
