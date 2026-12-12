@@ -67,7 +67,6 @@ It has also been run on a real app, the circuit studio [Copperline](https://gith
 
 ![Checkout: the toast that runs past the right edge, named as what scrolls the page sideways](docs/images/demo-checkout-toast.png)
 
-![Docs site: the diagram's caption drawn at 5 px](docs/images/demo-docs-tiny.png)
 
 ### On real apps
 

@@ -61,6 +61,8 @@ function findingCard(demo, f, { w = 760, h = 300, pad = 120, steps } = {}) {
   const raw = f.box ?? { x: 0, y: 0, w: 0, h: 0 };
   // A problem wider than the card (a banner): show the whole screen, scaled to fit. Else crop around it.
   const px = size(shot);
+  // The box is measured on the whole page, the screenshot is the screen: a problem below the fold is not in it.
+  if (raw.y >= px.h || raw.x >= px.w) throw new Error(`${f.id}: its box is outside its screenshot (${raw.x},${raw.y} on ${px.w}x${px.h})`);
   const k = raw.w > w - 40 ? w / px.w : 1;
   const b = { x: raw.x * k, y: raw.y * k, w: raw.w * k, h: raw.h * k };
   const W = px.w * k, H = px.h * k;
@@ -112,7 +114,6 @@ await demoCard('ops-dashboard', 'stale-claim', 'demo-ops-stale-claim', 220);
 // The integrations (docs/design/integrations.md): one card each where the finding has a screen to box.
 await demoCard('ops-dashboard', 'verdict-mismatch', 'demo-ops-verdict', 220);
 await demoCard('checkout-wizard', 'sideways-scroll', 'demo-checkout-toast', 260);
-await demoCard('docs-site', 'tiny-text', 'demo-docs-tiny', 240);
 const ops = findings('ops-dashboard').find((x) => x.kind === 'pass-not-backed' && /operational/.test(x.message));
 if (ops?.box && ops.state) await shoot(page, 'demo-ops-operational', findingCard('ops-dashboard', ops, { w: 760, h: 220 }));
 
