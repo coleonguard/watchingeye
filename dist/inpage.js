@@ -275,7 +275,7 @@ export function installEye(o) {
             const past = [...document.querySelectorAll('body *')].filter((e) => shown(e) && e.getBoundingClientRect().right > innerWidth + 1 && !held(e));
             const deepest = past.filter((e) => !past.some((d) => d !== e && e.contains(d)));
             seen.wide = deepest.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right).slice(0, 3)
-                .map((e) => ({ selector: selectorOf(e), right: Math.round(e.getBoundingClientRect().right), layer: !!e.closest(LAYER) || /tip|tooltip|popover|toast/i.test(`${e.className} ${e.id} ${e.getAttribute('role') ?? ''}`) }));
+                .map((e) => ({ selector: selectorOf(e), box: box(e.getBoundingClientRect()), right: Math.round(e.getBoundingClientRect().right), layer: !!e.closest(LAYER) || /tip|tooltip|popover|toast/i.test(`${e.className} ${e.id} ${e.getAttribute('role') ?? ''}`) }));
         }
         const hovered = [...document.querySelectorAll(':hover')].pop();
         const focused = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;

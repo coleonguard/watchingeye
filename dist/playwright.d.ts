@@ -6,12 +6,19 @@ export type SweepConfigOptions = {
     sweeps: string;
     /** Which files in it (default every *.sweep.ts). */
     match?: string | RegExp | (string | RegExp)[];
-    /** The app's own end-to-end specs, run under the eye through `watchFixture`. `timeout` per test (default 60 s). */
+    /**
+     * The app's own end-to-end specs, run under the eye through `watchFixture`. `timeout` per test (default 60 s).
+     * Their tests run file by file, as the specs were written (a beforeAll server on a fixed port runs once per
+     * file); `fullyParallel: true` splits a file's tests across workers. Give `timeout` and `expect` as the app's own
+     * e2e config has them: the specs were written for those waits.
+     */
     flows?: {
         testDir: string;
         use?: PlaywrightTestConfig['use'];
         testMatch?: string | RegExp | (string | RegExp)[];
         timeout?: number;
+        expect?: PlaywrightTestConfig['expect'];
+        fullyParallel?: boolean;
     };
     /** The report's heading. */
     title?: string;

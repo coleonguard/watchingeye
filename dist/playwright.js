@@ -29,7 +29,7 @@ export function sweepConfig(o) {
         use: { launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }, ...o.use },
         projects: [
             ...KINDS.map((k) => ({ name: k, testDir: o.sweeps, testMatch: o.match ?? '**/*.sweep.ts', grep: literal(tag(k)) })),
-            ...(o.flows ? [{ name: 'flows', testDir: o.flows.testDir, timeout: o.flows.timeout ?? 60_000, ...(o.flows.testMatch ? { testMatch: o.flows.testMatch } : {}), use: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, ...o.flows.use } }] : []),
+            ...(o.flows ? [{ name: 'flows', testDir: o.flows.testDir, timeout: o.flows.timeout ?? 60_000, fullyParallel: o.flows.fullyParallel ?? false, ...(o.flows.expect ? { expect: o.flows.expect } : {}), ...(o.flows.testMatch ? { testMatch: o.flows.testMatch } : {}), use: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, ...o.flows.use } }] : []),
         ],
     };
 }

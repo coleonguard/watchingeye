@@ -221,7 +221,7 @@ async function capture(page, sig, ctx, add, pre) {
         // Name the culprit, and what the person was doing when it stuck out (a hover card shows only while hovered).
         const w = m.wide?.[0];
         const doing = m.context?.hover ? ` while hovering ${m.context.hover}` : m.context?.focus ? ` with focus on ${m.context.focus}` : '';
-        add({ ...at, source: 'invariants', kind: 'sideways-scroll', severity: 'medium', ...(w ? { selector: w.selector } : {}),
+        add({ ...at, source: 'invariants', kind: 'sideways-scroll', severity: 'medium', ...(w ? { selector: w.selector, ...(w.box ? { box: w.box } : {}) } : {}),
             message: `The page scrolls sideways by ${m.hscroll}px at ${vp.width}px wide${w ? `: ${w.selector}${w.layer ? ' (a tip or overlay)' : ''} reaches ${w.right}px` : ''}${doing}`,
             extra: { wide: m.wide ?? [], ...(m.context ?? {}) } });
     }

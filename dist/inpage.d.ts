@@ -36,6 +36,7 @@ export type Seen = {
     /** What sticks out past the right edge when the page scrolls sideways: the deepest elements, widest first. */
     wide?: {
         selector: string;
+        box?: Box;
         right: number;
         layer: boolean;
     }[];

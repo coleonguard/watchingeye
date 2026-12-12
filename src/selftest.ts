@@ -430,6 +430,57 @@ export function selftest<A extends App, S extends Scenario<A>>(eye: Eye<A, S> | 
     expect(mine('keys').map((f) => `${f.kind} ${f.selector}`)).toEqual(['focus-unmarked button["Bare"]']);
   });
 
+  test('a rename to a number that a reload loses is found, even with other numbers on the page', async ({ page: p }) => {
+    // A counter that ticks on its own: its numbers must not hide the lost one.
+    // The board is drawn a moment after the page loads (as one fetched from an API is): text appearing is loading,
+    // not text that changes on its own.
+    const html = page(`<h2 id="name"></h2><span class="n"></span><span id="tick">0</span><button id="rename">Rename</button>
+      <script>
+        setTimeout(() => { document.getElementById('name').textContent = 'Done'; document.querySelector('.n').textContent = '3 cards'; }, 300);
+        let n = 0; setInterval(() => { document.getElementById('tick').textContent = String(++n); }, 150);
+        document.getElementById('rename').onclick = () => { document.getElementById('name').textContent = '2024'; localStorage.setItem('names', '2024'); };
+      </script>`);
+    await p.route('http://127.0.0.1:9/numeric', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const got: string[] = [];
+    const probe = new Prober(p, (f) => got.push(`${f.kind} ${f.message}`), () => p.waitForLoadState('domcontentloaded'));
+    await p.goto('http://127.0.0.1:9/numeric');
+    await p.waitForTimeout(500);
+    await probe.look();
+    await probe.look();
+    await p.click('#rename');
+    await probe.look();
+    await probe.reload();
+    expect(got.filter((x) => x.startsWith('reload-differs')), got.join('\n')).toHaveLength(1);
+  });
+
+  test('an inline rename (the heading swapped for a field, then drawn again) that a reload loses is found', async ({ page: p }) => {
+    // The column is drawn half a second after the page loads, as a board fetched from an API is.
+    const html = page(`<section id="todo"></section><section id="col"></section><button id="rename">Rename</button>
+      <script>
+        const col = document.getElementById('col');
+        setTimeout(() => { document.getElementById('todo').innerHTML = '<h2>Todo</h2><p>Write the spec</p>'; const h = document.createElement('h2'); h.textContent = 'Done'; col.append(h); }, 500);
+        document.getElementById('rename').onclick = () => {
+          const input = document.createElement('input'); input.setAttribute('aria-label', 'Column name'); input.value = 'Done';
+          col.querySelector('h2').replaceWith(input); input.focus();
+          input.addEventListener('keydown', (e) => { if (e.key !== 'Enter') return; localStorage.setItem('names', input.value); const h = document.createElement('h2'); h.textContent = input.value; input.replaceWith(h); });
+        };
+      </script>`);
+    await p.route('http://127.0.0.1:9/inline', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const got: string[] = [];
+    const probe = new Prober(p, (f) => got.push(`${f.kind} ${f.message}`), () => p.waitForLoadState('domcontentloaded'));
+    await p.goto('http://127.0.0.1:9/inline');
+    await p.waitForTimeout(700);
+    await probe.look();
+    await probe.look();
+    await p.click('#rename');
+    await probe.look();
+    await p.fill('input[aria-label="Column name"]', 'Shipped');
+    await p.keyboard.press('Enter');
+    await probe.look();
+    await probe.reload();
+    expect(got.filter((x) => x.startsWith('reload-differs')), got.join('\n')).toEqual([expect.stringContaining('Shipped')]);
+  });
+
   test('a heading a late load redrew once is not text that changes on its own: a rename a reload loses there is still found', async ({ page: p }) => {
     const html = page(`<h1 id="title"></h1><button id="rename">Rename</button>
       <script>
@@ -706,6 +757,7 @@ export function selftest<A extends App, S extends Scenario<A>>(eye: Eye<A, S> | 
     expect(f, mine('culprit').map((x) => `${x.kind} ${x.selector ?? ''} ${x.message}`).join('\n')).toBeTruthy();
     expect(f!.selector).toContain('div#tip');
     expect(f!.message).toContain('button#mark');
+    expect(f!.box, 'the culprit is boxed on the screen').toMatchObject({ w: expect.any(Number), h: expect.any(Number) });
   });
 
   test('errors before the page says it is ready are info, and the same error once it is ready is a finding', async ({ page: p }) => {

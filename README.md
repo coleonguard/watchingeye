@@ -1,5 +1,7 @@
 # watchingeye
 
+[![ci](https://github.com/Slightly-Autonomous/watchingeye/actions/workflows/ci.yml/badge.svg)](https://github.com/Slightly-Autonomous/watchingeye/actions/workflows/ci.yml)
+
 **watchingeye tells you when your UI lies, and hands you a test that proves it.**
 
 ![A green "Saved" tick, boxed, on a board whose every save fails](docs/images/finding-saved-lie.png)
@@ -24,10 +26,12 @@ It is agentic UI testing for web apps, built so that an AI agent can change a UI
 
 ![watchingeye findings, as an agent sees them](docs/images/cli-findings.png)
 
+**5. Your app needs nothing, and can help with a tag.** Out of the box it reads your app's API and records what the page was told, so replays repeat. Add an attribute, a config line or one import where it helps: mark a clock as `data-eye-volatile`, a drawing as `data-eye-drawing`, which check a badge shows with `data-eye-check`, every verdict colour in `evidence.verdicts`, a reset endpoint for fast replays, or the in-app hook. See [The project side](#the-project-side).
+
 ## Quick start
 
 ```bash
-pnpm add -D github:coleonguard/watchingeye @playwright/test
+pnpm add -D github:Slightly-Autonomous/watchingeye @playwright/test
 ```
 
 Describe your app in one `eye.config.ts` (how to start it, its scenarios, its style), add the two-line sweep file and config from [Use it](#use-it), then:
@@ -42,13 +46,39 @@ The output is one merged report (`run/report.md`), a screenshot per problem, rep
 
 ## Does it work?
 
-The [demo apps](demos/README.md) carry planted bugs. Three of them, a kanban board, a checkout wizard and an ops dashboard, make up the benchmark: CI sweeps them on every push and fails if recall or precision drops below [the baseline](docs/BENCHMARK.md).
+The [demo apps](demos/README.md) carry planted bugs: a kanban board, a checkout wizard, an ops dashboard and a docs site. CI sweeps each one in its own job on every push, judges it against its list of planted bugs, and fails if recall per rule drops below [the baseline](docs/BENCHMARK.md).
 
 ![Recall and precision per rule over the planted bugs](docs/images/benchmark.png)
 
 The one miss, `reload-differs`, is kanban's renamed column: the monkey only reaches it when it commits a rename through a menu, which it does on some seeds.
 
-It has also been run on a real app, the circuit studio [Copperline](https://github.com/coleonguard/copperline). It found two real keyboard-focus bugs there (both fixed with tests), and every false alarm became a fix and a self-test here. See [what that found](demos/README.md#then-on-a-real-app-copperline).
+It has also been run on a real app, the circuit studio [Copperline](https://github.com/Slightly-Autonomous/copperline). It found two real keyboard-focus bugs there (both fixed with tests), and every false alarm became a fix and a self-test here. See [what that found](demos/README.md#then-on-a-real-app-copperline).
+
+### Each demo shows one integration
+
+| Demo | What the project adds | What it shows |
+|---|---|---|
+| ops-dashboard | nothing (tapes are the default) plus `evidence.verdicts` and `ready` | Replays play back what the API said. An amber badge where the API says fail is a `verdict-mismatch`. A 401 before the page is ready is info, not a finding |
+| kanban-board | `eye({ reset, state })` from `watchingeye/app` | The board clears its own storage before replays, and every screen is saved with what the board held. A label owner shown only under the mouse is `hover-only` |
+| checkout-wizard | `reset: '/__eye/reset'`, `reuse: true` | Replays share one server, reset between runs. A toast that scrolls the page sideways is named as the culprit |
+| docs-site | `data-eye-drawing` on a diagram | Spacing inside the drawing is its own, its boxes draw their own focus mark, and a 5 px caption is `tiny-text` |
+
+![Ops dashboard: the queue badge drawn amber while the API says it failed](docs/images/demo-ops-verdict.png)
+
+![Checkout: the toast that runs past the right edge, named as what scrolls the page sideways](docs/images/demo-checkout-toast.png)
+
+![Docs site: the diagram's caption drawn at 5 px](docs/images/demo-docs-tiny.png)
+
+### On real apps
+
+[Talos](https://github.com/Slightly-Autonomous/talos), a home security system's web UI, uses every integration at once. Its eye restarts a real hub on a fresh journal and reboots its virtual devices between replays, and checks every colour on the floor plan against the hub's own health and command outcomes (only a VERIFIED command may be green). Its first sweeps found four real bugs, each now fixed with a test:
+
+- zones and doors showed their state only on hover;
+- a camera's view wedge caught the pointer over two rooms;
+- plan labels were drawn under 9 px;
+- closing a device's details lost keyboard focus.
+
+Every false alarm on the way (a style file Prettier had reflowed, a live page that redraws, a focusable SVG line, an Undo button that undoes something else) became a fix and a self-test here.
 
 ## What it combines
 
@@ -74,7 +104,7 @@ A screen is its path, its query string (secrets left out) and a `#/` route, plus
 | A dialog with `aria-modal` while the page around it still takes clicks | `modal-leak` |
 | Text cut off with no ellipsis; cut with an ellipsis and no hover tip | `clipped`, `truncated` |
 | Words drawn over other words | `text-overlap` |
-| Controls outside the window; the page scrolling sideways | `offscreen`, `sideways-scroll` |
+| Controls outside the window; the page scrolling sideways (naming the element that sticks out, and what was hovered or focused when it did) | `offscreen`, `sideways-scroll` |
 | A colour outside the theme, in the DOM and in screenshot pixels (canvases included, `ignore` regions left out). Greys are free: low saturation or low chroma, so tinted near-blacks and near-whites count as grey | `off-palette`, `forbidden-colour` |
 | A pass mark the app's API contradicts (read just before and just after the screenshot), or shown while the app can't be reached | `pass-not-backed` |
 | A pass mark in a scenario marked `noPass` (nothing has evidence yet) | `pass-without-evidence` |
@@ -87,6 +117,9 @@ A screen is its path, its query string (secrets left out) and a `#/` route, plus
 | Broken images, console errors, page errors, failed requests, HTTP errors | `broken-image`, `console-error`, … |
 | WCAG A/AA through 2.2, plus one top-level heading per page | `axe:*` |
 | Tab stops off screen, or with no visible focus mark | `focus-hidden`, `focus-unmarked` |
+| Words that appear only under the mouse (a tip, a card) and that the keyboard cannot reach: the element cannot take focus, and neither its name nor what focus shows says them. Large drawings are sampled point by point, for tips a single listener draws | `hover-only` |
+| A mark in any verdict colour (`evidence.verdicts`) that the truth contradicts: amber where the API says fail, red where it says pass, any known colour on stale data | `verdict-mismatch` |
+| Text drawn smaller than 9 px on screen (SVG text measured as drawn) | `tiny-text` |
 | A page that stops answering while being checked | `page-unresponsive` |
 | A screen that changed since its accepted baseline | `visual-change` |
 
@@ -165,6 +198,29 @@ Agents can build from the same file, and the reviewer gets its principles.
 
 Edit the draft and name it `style.yaml`, and from then on the eye enforces it.
 
+## The project side
+
+Every integration is optional, and each is a tag, an attribute or one import:
+
+| On the page or in the eye config | What it does |
+|---|---|
+| `data-eye-volatile` on an element | Its text changes on its own (a clock, a live feed): not compared across actions, never an undo that failed. `time`, `[role=timer]`, `[role=marquee]` and `[role=log]` count already, as does anything seen to change between two looks 600 ms apart |
+| `data-eye-drawing` on an SVG or canvas wrapper | A drawing: spacing and corners inside are its own, not held to the style's scales. Text in it is still checked for size, and focus marks drawn inside count |
+| `data-eye-check="<check id>"` on a mark | Which of the scope's checks this mark speaks for, instead of matching by words |
+| `evidence.verdicts: { pass, warn, fail }` | Every verdict colour is checked against the truth, not only the pass colour |
+| `ready: async (page) => …` | Errors before the page is ready are info ("before the page was ready"), not findings |
+| `hover: false` or `{ max }` | Turn off or bound the hover walk |
+
+Replays of a monkey's find are repeatable three ways:
+
+- **A. Tapes (default, nothing to add).** The monkey records what the page was told (fetch, XHR and EventSource) and the clock. The replay serves the same answers at the same times, whatever the server says now. Shrinking tries live first, then the tape; the spec says which (`tape: '<id>.tape.json'`).
+- **B. The in-app hook (optional).** `import { eye } from 'watchingeye/app'; eye({ reset: () => localStorage.clear(), state: () => store.getState() })`. It does nothing unless watchingeye opened the page. `reset` runs before each replay; `state` is saved beside every screen as `run/dom/<state>.state.json`.
+- **C. A reset endpoint (optional).** `reset: '/__eye/reset'` (POSTed) or `reset: async (app) => …` in the eye, with `reuse: true` to replay against one running app instead of starting one per replay.
+
+Every written replay spec is type-checked; one that would not compile is kept as `<id>.broken.ts` and marked broken.
+
+For apps with several processes, `startProcess({ command, args, port, udp: [5683], retries: 2 })` waits for TCP and UDP ports and retries a process that exits at once, and `portsFree(tcp, udp)` checks a set of ports before starting (anything answering on a TCP port holds it).
+
 ## CLI and MCP (for agents)
 
 ```bash
@@ -173,6 +229,7 @@ npx watchingeye findings --new [--severity medium] [--json]
 npx watchingeye show <id>                                         # the problem, its screenshot, its replay
 npx watchingeye replay <id>                                       # run its minimal spec: gone (0), shows (1), did not run (2)
 npx watchingeye verify <id>                                       # exit 0 gone, 1 still there, 2 not checked
+npx watchingeye probe <screen|keys|hover|axe|monkey> [--scenario s] [--seed n] [--steps n]   # one check, one viewport, fast
 npx watchingeye style --infer
 npx watchingeye mcp                                               # the same verbs as MCP tools on stdio
 ```
@@ -196,7 +253,7 @@ No model runs inside watchingeye: agents drive it from outside.
 Add it as a dev dependency:
 
 ```bash
-pnpm add -D github:coleonguard/watchingeye @playwright/test
+pnpm add -D github:Slightly-Autonomous/watchingeye @playwright/test
 ```
 
 Then describe your app in one file. Everything app-specific lives there, and the engine has no knowledge of your app beyond it.
@@ -239,6 +296,8 @@ import { defineConfig } from '@playwright/test';
 import { sweepConfig } from 'watchingeye';
 export default defineConfig(sweepConfig({ out: '/abs/path/.watchingeye', sweeps: 'sweeps', flows: { testDir: 'e2e' }, title: 'My app' }));
 ```
+
+`flows` runs your own e2e specs under the eye, file by file as they were written. Give it the same `timeout` and `expect` your e2e config uses (`flows: { testDir: 'e2e', timeout: 120_000, expect: { timeout: 30_000 } }`): the specs were written for those waits.
 
 Then run it:
 

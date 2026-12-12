@@ -15,7 +15,7 @@ export type Seen = {
   offscreen: { selector: string; box: Box }[];
   hscroll: number;
   /** What sticks out past the right edge when the page scrolls sideways: the deepest elements, widest first. */
-  wide?: { selector: string; right: number; layer: boolean }[];
+  wide?: { selector: string; box?: Box; right: number; layer: boolean }[];
   /** What the person was pointing at and focused on when this screen was measured. */
   context?: { hover: string; focus: string; pointer: { x: number; y: number } | null };
   textOverlap: { a: string; b: string; text: string; box: Box }[];
@@ -278,7 +278,7 @@ export function installEye(o: InPageOptions) {
       const past = [...document.querySelectorAll('body *')].filter((e) => shown(e) && e.getBoundingClientRect().right > innerWidth + 1 && !held(e));
       const deepest = past.filter((e) => !past.some((d) => d !== e && e.contains(d)));
       seen.wide = deepest.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right).slice(0, 3)
-        .map((e) => ({ selector: selectorOf(e), right: Math.round(e.getBoundingClientRect().right), layer: !!e.closest(LAYER) || /tip|tooltip|popover|toast/i.test(`${e.className} ${e.id} ${e.getAttribute('role') ?? ''}`) }));
+        .map((e) => ({ selector: selectorOf(e), box: box(e.getBoundingClientRect()), right: Math.round(e.getBoundingClientRect().right), layer: !!e.closest(LAYER) || /tip|tooltip|popover|toast/i.test(`${e.className} ${e.id} ${e.getAttribute('role') ?? ''}`) }));
     }
     const hovered = [...document.querySelectorAll(':hover')].pop();
     const focused = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;

@@ -11,8 +11,13 @@ export type SweepConfigOptions = {
   sweeps: string;
   /** Which files in it (default every *.sweep.ts). */
   match?: string | RegExp | (string | RegExp)[];
-  /** The app's own end-to-end specs, run under the eye through `watchFixture`. `timeout` per test (default 60 s). */
-  flows?: { testDir: string; use?: PlaywrightTestConfig['use']; testMatch?: string | RegExp | (string | RegExp)[]; timeout?: number };
+  /**
+   * The app's own end-to-end specs, run under the eye through `watchFixture`. `timeout` per test (default 60 s).
+   * Their tests run file by file, as the specs were written (a beforeAll server on a fixed port runs once per
+   * file); `fullyParallel: true` splits a file's tests across workers. Give `timeout` and `expect` as the app's own
+   * e2e config has them: the specs were written for those waits.
+   */
+  flows?: { testDir: string; use?: PlaywrightTestConfig['use']; testMatch?: string | RegExp | (string | RegExp)[]; timeout?: number; expect?: PlaywrightTestConfig['expect']; fullyParallel?: boolean };
   /** The report's heading. */
   title?: string;
   workers?: number;
@@ -46,7 +51,7 @@ export function sweepConfig(o: SweepConfigOptions): PlaywrightTestConfig {
     use: { launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }, ...o.use },
     projects: [
       ...KINDS.map((k) => ({ name: k, testDir: o.sweeps, testMatch: o.match ?? '**/*.sweep.ts', grep: literal(tag(k)) })),
-      ...(o.flows ? [{ name: 'flows', testDir: o.flows.testDir, timeout: o.flows.timeout ?? 60_000, ...(o.flows.testMatch ? { testMatch: o.flows.testMatch } : {}), use: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, ...o.flows.use } }] : []),
+      ...(o.flows ? [{ name: 'flows', testDir: o.flows.testDir, timeout: o.flows.timeout ?? 60_000, fullyParallel: o.flows.fullyParallel ?? false, ...(o.flows.expect ? { expect: o.flows.expect } : {}), ...(o.flows.testMatch ? { testMatch: o.flows.testMatch } : {}), use: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, ...o.flows.use } }] : []),
     ],
   };
 }

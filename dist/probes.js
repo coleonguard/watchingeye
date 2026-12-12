@@ -136,8 +136,14 @@ export class Prober {
         await this.idle().catch(() => undefined);
         await this.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
         await this.ready().catch(() => undefined);
-        await this.page.waitForTimeout(200);
-        const after = await snap(this.page);
+        // Wait for the page to finish drawing (data fetched after load): what was on screen both before and after the
+        // action is what a reload must draw again; once it is back (or after 3 s), compare.
+        const kept = Object.keys(cur?.els ?? {}).filter((at) => prior?.els[at] !== undefined);
+        let after = await snap(this.page);
+        for (let waited = 0; waited < 3000 && kept.some((at) => after?.els[at] === undefined); waited += 150) {
+            await this.page.waitForTimeout(150);
+            after = await snap(this.page);
+        }
         this.prior = null;
         this.current = after;
         if (!prior || !cur || !after || prior.url !== cur.url || cur.url !== after.url)
@@ -149,20 +155,24 @@ export class Prober {
         const kind = (at) => at.slice(at.lastIndexOf(' > ') + 3).replace(/:nth-of-type\(\d+\)$/, '');
         // A new row in a list that was there: a sibling of the same kind existed before the action.
         const newRow = (at) => { const up = parent(at); return !!up && prior.dom.some((d) => d !== at && parent(d) === up && kind(d) === kind(at)); };
+        // Text found anywhere on the page counts as kept (it moved), unless it has no letters: numbers are written as
+        // "#", so a name that is a number would match every counter on the page. Those are judged at their place.
+        const words = (t) => /\p{L}/u.test(t);
         const lost = [], back = [];
         for (const [at, t] of Object.entries(cur.els)) {
-            if (prior.els[at] === t || busy(t) || now.has(t) || before.has(t) || after.els[at] === t || moving.has(t))
+            if (prior.els[at] === t || busy(t) || (words(t) && (now.has(t) || before.has(t))) || after.els[at] === t || (words(t) ? moving.has(t) : !!moving.places?.has(at)))
                 continue;
-            if (prior.els[at] === undefined) {
+            if (prior.els[at] === undefined && after.els[at] === undefined) {
                 // Not a change in place: it counts only as a row added to a list. A panel or form the action opened is
-                // page state that a reload may close.
+                // page state that a reload may close. (A place the reload draws with other text is a change in place,
+                // even if the action had swapped it out for a moment: an inline rename's field.)
                 if (had.has(at) || !newRow(at))
                     continue;
             }
             lost.push(t);
         }
         for (const [at, t] of Object.entries(prior.els)) {
-            if (cur.els[at] !== undefined || was.has(t) || busy(t) || moving.has(t))
+            if (cur.els[at] !== undefined || (words(t) && was.has(t)) || busy(t) || (words(t) ? moving.has(t) : !!moving.places?.has(at)))
                 continue;
             // Taken out of a container that is still there (a row deleted), not a whole panel closed.
             if (!has.has(parent(at)))
@@ -260,9 +270,10 @@ export class Prober {
         // changing; a late load that redrew a heading once does not make that heading volatile for good.
         const seen = this.volatile.get(url) ?? new Map();
         const now = new Set();
+        // Only text that was there in both looks and differs: text appearing or going is the page loading.
         if (a && b)
-            for (const at of new Set([...Object.keys(a.els), ...Object.keys(b.els)]))
-                if (a.els[at] !== b.els[at]) {
+            for (const at of Object.keys(a.els))
+                if (b.els[at] !== undefined && a.els[at] !== b.els[at]) {
                     now.add(at);
                     seen.set(at, (seen.get(at) ?? 0) + 1);
                 }
@@ -274,6 +285,7 @@ export class Prober {
                 for (const at of places)
                     if (x.els[at] !== undefined)
                         texts.add(x.els[at]);
+        texts.places = places;
         return texts;
     }
     /** Press Undo and compare with the screen before the action it undoes. */

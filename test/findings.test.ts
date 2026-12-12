@@ -81,6 +81,14 @@ describe('sweepConfig', () => {
     expect(c.projects!.find((p) => p.name === 'flows')!.timeout).toBe(60_000);
     expect(sweepConfig({ out: '/tmp/x', sweeps: 's', flows: { testDir: 'f', timeout: 5000 } }).projects!.find((p) => p.name === 'flows')!.timeout).toBe(5000);
   });
+  it("keeps an app's own specs together by file: a spec's beforeAll (a server on a fixed port) runs once", async () => {
+    const { sweepConfig } = await import('../src/playwright.js');
+    const flows = sweepConfig({ out: '/tmp/x', sweeps: 's', flows: { testDir: 'f' } }).projects!.find((p) => p.name === 'flows')!;
+    expect(flows.fullyParallel).toBe(false);
+    expect(sweepConfig({ out: '/tmp/x', sweeps: 's', flows: { testDir: 'f', fullyParallel: true } }).projects!.find((p) => p.name === 'flows')!.fullyParallel).toBe(true);
+    // The app's own expect timeout, as its e2e config has it.
+    expect(sweepConfig({ out: '/tmp/x', sweeps: 's', flows: { testDir: 'f', expect: { timeout: 30_000 } } }).projects!.find((p) => p.name === 'flows')!.expect).toEqual({ timeout: 30_000 });
+  });
 });
 
 describe('replays in the report', () => {
