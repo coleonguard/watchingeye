@@ -1,6 +1,6 @@
 import { DEFAULT_AVOID, DEFAULT_WORDS, scrub } from './config.js';
 import { record } from './findings.js';
-import { snap } from './probes.js';
+import { snap, undoFollows } from './probes.js';
 /** Open a URL and wait until the app says it is drawn (the eye's `ready`), then for the network to calm. */
 export async function openAndWait(page, url, eye) {
     await page.goto(url);
@@ -278,7 +278,7 @@ export async function monkey(page, origin, seed, steps, o = {}) {
                 continue;
             }
             // An Undo appeared: sometimes press it and compare with the screen before the last action.
-            if (po.undo !== false && now.undo && prev && r() < 0.5) {
+            if (po.undo !== false && prev && undoFollows(prev, now) && r() < 0.5) {
                 const u = page.getByRole('button', { name: /^undo\b/i }).or(page.getByRole('link', { name: /^undo\b/i })).first();
                 did({ op: 'undo', target: { role: 'button', name: 'Undo' } });
                 await probe.undo(u, 'button["Undo"]', prev).catch(() => undefined);

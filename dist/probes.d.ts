@@ -103,3 +103,12 @@ export declare class Prober {
     /** Press Undo and compare with the screen before the action it undoes. */
     undo(el: Locator, selector: string, before: Snap): Promise<void>;
 }
+/**
+ * Whether an Undo on screen undoes the last action: only one that action brought up (a toast after a delete).
+ * One that was there already (an editor's "Undo vertex") may undo something else entirely.
+ */
+export declare function undoFollows(prev: {
+    undo: boolean;
+} | null, now: {
+    undo: boolean;
+}): boolean;

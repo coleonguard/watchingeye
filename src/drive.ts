@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { DEFAULT_AVOID, DEFAULT_WORDS, scrub, type Eye } from './config.js';
 import { type Finding, record } from './findings.js';
 import type { Step } from './replay.js';
-import { snap, type Prober, type ProbeOptions, type Snap } from './probes.js';
+import { snap, undoFollows, type Prober, type ProbeOptions, type Snap } from './probes.js';
 import type { Graph } from './coverage.js';
 
 /** Open a URL and wait until the app says it is drawn (the eye's `ready`), then for the network to calm. */
@@ -244,7 +244,7 @@ export async function monkey(page: Page, origin: string, seed: number, steps: nu
       saved = w;
       if (po.reload !== false && wrote && r() < 0.3) { did({ op: 'reload' }); await probe.reload(); saved = await probe.writeCount(); note('reload (probe)'); prev = null; continue; }
       // An Undo appeared: sometimes press it and compare with the screen before the last action.
-      if (po.undo !== false && now.undo && prev && r() < 0.5) {
+      if (po.undo !== false && prev && undoFollows(prev, now) && r() < 0.5) {
         const u = page.getByRole('button', { name: /^undo\b/i }).or(page.getByRole('link', { name: /^undo\b/i })).first();
         did({ op: 'undo', target: { role: 'button', name: 'Undo' } });
         await probe.undo(u, 'button["Undo"]', prev).catch(() => undefined);

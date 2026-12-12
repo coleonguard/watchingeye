@@ -281,3 +281,11 @@ export class Prober {
     this.report({ at: Date.now(), source: 'probe', kind: 'undo-differs', severity: 'medium', url: this.where(), selector, message: `Undo did not bring back the screen before the action: ${[d.gone.length ? `gone: ${list(d.gone)}` : '', d.came.length ? `new: ${list(d.came)}` : ''].filter(Boolean).join('; ')}` });
   }
 }
+
+/**
+ * Whether an Undo on screen undoes the last action: only one that action brought up (a toast after a delete).
+ * One that was there already (an editor's "Undo vertex") may undo something else entirely.
+ */
+export function undoFollows(prev: { undo: boolean } | null, now: { undo: boolean }): boolean {
+  return !!prev && now.undo && !prev.undo;
+}
