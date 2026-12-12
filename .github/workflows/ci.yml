@@ -91,3 +91,5 @@ jobs:
           done
       - name: benchmark against the baseline
         run: node bin/bench.mjs --check --judge-only
+  docs:
+    uses: Slightly-Autonomous/.github/.github/workflows/docs.yml@main

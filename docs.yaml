@@ -1,0 +1,14 @@
+# Docs this repository keeps current. Format and rules: Slightly-Autonomous/.github standards/DOCUMENTATION.md
+docs:
+  - path: README.md
+    kind: prose
+    describes: [package.json, src/cli.ts, src/agent.ts, src/config.ts, src/app.ts]
+    max_lines: 440
+    sections: [Quick start, "Does it work?"]
+  - path: docs/BENCHMARK.md
+    kind: prose
+    describes: [bin/bench.mjs]
+  - path: docs/EXPERIMENTS.md
+    kind: record
+  - path: docs/design/
+    kind: record
