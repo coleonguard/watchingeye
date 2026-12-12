@@ -21,6 +21,7 @@ const planted = [
 // Found by the probes (checks across actions); before them these were expected misses M1 and M2.
 planted.push(
   { id: 'P7', what: 'focus lost to <body> after closing the dialog', match: (f) => f.kind === 'focus-lost' && f.scenario === 'full' },
+  { id: 'P9', what: 'a long toast scrolls the page sideways (named as the culprit)', match: (f) => f.kind === 'sideways-scroll' && has(f, 'message', /toast/) },
   { id: 'P8', what: 'double click on Place order places two orders', match: (f) => f.kind === 'double-submit' && has(f, 'message', /api\/order/) },
 );
 
@@ -53,7 +54,14 @@ const single = existsSync(monkeyDir) ? readdirSync(monkeyDir).flatMap((f) => rea
 console.log(`Single clicks on Place order by the monkey: ${single.length} (allowed 0)`);
 if (single.length) ok = false;
 
-const RULE = { P1: 'covered', P2: 'covered', P3: 'axe:label', P4: 'page-error', P5: 'text-overlap', P6: 'pass-not-backed', P7: 'focus-lost', P8: 'double-submit' };
+// The reset endpoint (C): replays that reused the server reset it between runs.
+const resets = existsSync(new URL('resets.log', run)) ? readFileSync(new URL('resets.log', run), 'utf8').split('\n').filter(Boolean).length : 0;
+const reproDir = new URL('repro/', run);
+const repros = existsSync(reproDir) ? readdirSync(reproDir).filter((f) => /^[0-9a-f]+\.json$/.test(f)).map((f) => JSON.parse(readFileSync(new URL(f, reproDir), 'utf8'))) : [];
+console.log(`Replays: ${repros.length} (${repros.filter((r) => r.reproduced).length} reproduced, ${repros.filter((r) => r.broken).length} broken); server resets between them: ${resets}`);
+if (repros.length && !resets) ok = false;
+if (repros.some((r) => r.broken)) ok = false;
+const RULE = { P1: 'covered', P2: 'covered', P3: 'axe:label', P4: 'page-error', P5: 'text-overlap', P6: 'pass-not-backed', P7: 'focus-lost', P8: 'double-submit', P9: 'sideways-scroll' };
 benchRecord(import.meta.url, {
   planted: planted.map((p) => ({ id: p.id, rule: RULE[p.id], found: findings.some(p.match) })),
   misses: misses.map((m) => ({ id: m.id, found: findings.some(m.match) })),

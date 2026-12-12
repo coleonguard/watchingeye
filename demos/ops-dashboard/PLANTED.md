@@ -30,3 +30,10 @@ Both are verified as missed by `expect.mjs` (it prints "missed as expected").
   with `visibility: hidden` when closed. A true positive.
 - A `↻` glyph button was accepted by axe as named (the glyph counts as text). Changed to an SVG so P7 is a real
   nameless button.
+
+## Integrations (added with docs/design/integrations.md)
+
+| ID | Bug | Where | Scenario | Finding expected |
+|---|---|---|---|---|
+| P10 | A slow service is drawn amber ("warn") before its health is looked at: queue failed its check but shows as merely degraded | `shown()` | `failing` | `verdict-mismatch` on the queue badge (amber, the API says fail) |
+| I1 | Not a bug: `/api/me` answers 401 until the first status poll. It must be reported as info "(before the page was ready)", never as a finding | page start | all | info only |

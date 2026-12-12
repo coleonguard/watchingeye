@@ -28,3 +28,9 @@ the state; "expected finding" is what `expect.mjs` asserts (kind + a fragment of
 `KANBAN_SAVE_LATENCY_MS=1500` (env, read by `site/server.mjs`) makes failed saves slow. With it, bug 4 is
 missed: the eye checks the screen while it says "Saving…" and treats the later "✓ Saved" as the same state.
 See FRICTION.md. The default (250 ms) is what `expect.mjs` runs against.
+
+## Integrations (added with docs/design/integrations.md)
+
+| ID | Bug | Where | Scenario | Finding expected |
+|---|---|---|---|---|
+| 9 | A label's owner ("Owned by the Docs team queue") shows in a card that appears only under the mouse; the badge cannot take focus and its name does not say it | `app.js` owner tip | `fresh`, `busy` | `hover-only` naming the words |

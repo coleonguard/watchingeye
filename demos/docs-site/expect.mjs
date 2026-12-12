@@ -19,6 +19,8 @@ const planted = [
   { id: 6, what: 'mobile menu under the sticky header', kind: 'covered', in: ALL, frag: ['nav#menu > a is under header.top'] },
   { id: 7, what: 'hero image without alt', kind: 'axe:image-alt', in: ALL, frag: ['img'] },
   { id: 8, what: 'checksum makes the changelog scroll sideways at 375 px', kind: 'sideways-scroll', in: ALL, frag: ['/changelog', 'at 375px'] },
+  // Integrations (drawing mode): text drawn too small to read, inside a drawing.
+  { id: 9, what: 'diagram caption drawn at 5 px', kind: 'tiny-text', in: ALL, frag: ['offline'] },
 ];
 // Real symptoms of a planted bug, reported under another kind or page. Allowed, not required.
 const secondary = [

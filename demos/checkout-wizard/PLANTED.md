@@ -28,3 +28,9 @@ The app (`site/server.mjs`) is a 4-step checkout: cart → address → payment �
 | Bug | Finding | What I did |
 |---|---|---|
 | Two toasts drawn on top of each other after quick quantity changes | `text-overlap "Saved" / "Saved"` (monkey) | Fixed in the app: toasts stack in a flex column. |
+
+## Integrations (added with docs/design/integrations.md)
+
+| ID | Bug | Where | Scenario | Finding expected |
+|---|---|---|---|---|
+| P9 | The toast stack is placed from the left of a fixed slot and toasts do not wrap: the review page's long toast runs past the right edge and the page scrolls sideways | `#toasts` CSS, `review()` | `full`, `long-names` | `sideways-scroll` naming `div.toast` as what sticks out |

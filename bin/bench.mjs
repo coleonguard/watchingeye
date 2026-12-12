@@ -2,8 +2,10 @@
 // The benchmark: sweep every demo (apps with planted bugs), judge each with its expect.mjs, and roll the results
 // up into recall and precision per rule, plus replay and coverage per app.
 //
-//   node bin/bench.mjs [demo ...] [--seeds 1,2,3] [--write] [--check]
+//   node bin/bench.mjs [demo ...] [--seeds 1,2,3] [--write] [--check] [--judge-only]
 //
+// --judge-only  sweeps nothing: judges runs already in demos/<name>/.watchingeye/run (CI sweeps each demo in its
+//               own job, then rolls them up here).
 // --write  updates docs/BENCHMARK.md and docs/benchmark.json (the baseline).
 // --check  fails if any rule finds fewer planted bugs than the baseline, or a demo's expect.mjs fails.
 // Recall: planted bugs found / planted. Precision: problems above low that are known bugs / all problems above
@@ -19,6 +21,7 @@ const flag = (n) => { const i = args.indexOf(`--${n}`); if (i >= 0) args.splice(
 const seeds = opt('seeds');
 const write = flag('write');
 const check = flag('check');
+const judgeOnly = flag('judge-only');
 const all = readdirSync(join(root, 'demos'), { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync(join(root, 'demos', d.name, 'expect.mjs'))).map((d) => d.name);
 const names = args.length ? args : all;
 const read = (p, fallback) => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return fallback; } };
@@ -28,7 +31,9 @@ const apps = [];
 for (const name of names) {
   const t0 = Date.now();
   const env = { ...process.env, ...(seeds ? { WATCHINGEYE_SEEDS: seeds } : {}) };
-  const sweep = spawnSync('npx', ['playwright', 'test', '-c', `demos/${name}/playwright.config.ts`], { cwd: root, stdio: 'inherit', env });
+  const run0 = join(root, 'demos', name, '.watchingeye', 'run');
+  if (judgeOnly && !existsSync(join(run0, 'findings.json'))) { console.log(`${name}: no run to judge (its sweep did not finish)`); apps.push({ name, ok: false, sweep: null, s: 0, bench: { planted: [], misses: [], findings: [] }, repro: [], coverage: [] }); continue; }
+  const sweep = judgeOnly ? { status: 0 } : spawnSync('npx', ['playwright', 'test', '-c', `demos/${name}/playwright.config.ts`], { cwd: root, stdio: 'inherit', env });
   const judge = spawnSync(process.execPath, [`demos/${name}/expect.mjs`], { cwd: root, stdio: 'inherit' });
   const run = join(root, 'demos', name, '.watchingeye', 'run');
   const bench = read(join(run, 'bench.json'), { planted: [], misses: [], findings: [] });

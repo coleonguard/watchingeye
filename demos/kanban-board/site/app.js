@@ -245,3 +245,26 @@ async function refreshColumnStats(col) {
 }
 
 route();
+
+// The optional watchingeye hook (B): before a replay the board forgets what this browser remembered (the last
+// board, local column names), and each screen the eye checks is saved with what the board held.
+import('/eye.js').then(({ eye }) => eye({
+  reset: () => { for (const k of Object.keys(localStorage)) if (k.startsWith('kb:')) localStorage.removeItem(k); },
+  state: () => ({ path: location.pathname, cards: document.querySelectorAll('.card').length, lastBoard: localStorage.getItem('kb:lastBoard') }),
+}));
+
+// PLANTED hover-only: a label's owner shows in a card that appears only under the mouse. The badge cannot take
+// focus and its name does not say it, so a keyboard or screen reader user never learns who owns the label.
+const OWNERS = { docs: 'Docs team', ui: 'Design team', api: 'Platform team', backend: 'Platform team' };
+const ownerTip = document.createElement('div');
+ownerTip.className = 'owner-tip';
+ownerTip.hidden = true;
+document.body.append(ownerTip);
+document.addEventListener('mouseover', (e) => {
+  const b = e.target.closest?.('.badge.label');
+  if (!b) { ownerTip.hidden = true; return; }
+  const r = b.getBoundingClientRect();
+  ownerTip.textContent = `Owned by the ${OWNERS[b.textContent.trim()] ?? 'unassigned'} queue`;
+  Object.assign(ownerTip.style, { left: `${r.left}px`, top: `${r.bottom + 4}px` });
+  ownerTip.hidden = false;
+});

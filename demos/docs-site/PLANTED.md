@@ -26,3 +26,9 @@ Scenarios: `en`, `de`, `ar`, each visiting `/`, `/docs`, `/api`, `/changelog`, `
 | M3 | German search placeholder is the raw message key `search.placeholder` | No rule knows about untranslated strings |
 | M4 | Bug 1 in English: "Configure" runs 11 px into "Deploy" | Found in `de` (37 px overlap) but not `en`: the overlap threshold is too coarse (see FRICTION.md) |
 | M5 | The same menu bug when the menu is opened by clicking "Menu" (monkey) | The click changes the DOM but not the path or title, so no new state is recorded (see FRICTION.md) |
+
+## Integrations (added with docs/design/integrations.md)
+
+| ID | Bug | Where | Scenario | Finding expected |
+|---|---|---|---|---|
+| 9 | The build-flow diagram's arrow caption ("offline") is drawn at 5 px | `FLOW` | all | `tiny-text` |

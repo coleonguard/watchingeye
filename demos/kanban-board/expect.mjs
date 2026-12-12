@@ -30,6 +30,8 @@ const planted = [
   // Found by the probes (checks across actions); before them these were expected misses M1 and M2.
   { id: 7, about: 'card dropped into an empty column is lost', match: (f) => has(f, 'item-lost', 'monkey') },
   // Reached only when the monkey renames a column, through the menu planted bug #1 hides: a known miss otherwise.
+  // Integrations (hidden information): the label owner shows only under the mouse.
+  { id: 9, about: 'label owner shown only on hover', match: (f) => has(f, 'hover-only', 'Owned by') },
   { id: 8, about: 'renamed column reverts after reload', match: (f) => has(f, 'reload-differs', 'monkey') && renamed.some((w) => f.message.includes(`"${w.slice(0, 40)}"`)), libraryMiss: !renamed.length, why: 'not reached: the monkey committed no rename this run' },
 ];
 /** Bugs watchingeye is expected to miss; a match would mean it got better. */
@@ -59,7 +61,14 @@ const all = [...planted, ...misses];
 const extra = found.filter((f) => (f.severity === 'high' || f.severity === 'medium') && !all.some((p) => p.match(f)));
 for (const f of extra) console.log(`  UNEXPECTED ${f.severity} ${f.kind} [${f.scenario} / ${f.test}] ${f.selector ?? ''} ${f.message.slice(0, 120)}`);
 if (extra.length) failed = true;
-const RULE = { 1: 'covered', 2: 'text-overlap', 3: 'page-error', 4: 'pass-not-backed', 5: 'axe:button-name', 6: 'covered', 7: 'item-lost', 8: 'reload-differs' };
+// The in-app hook (B): every screen the eye checked is saved with what the board said it held.
+const domDir = new URL('./.watchingeye/run/dom/', import.meta.url);
+const states = existsSync(domDir) ? readdirSync(domDir).filter((f) => f.endsWith('.state.json')) : [];
+const held = states.map((f) => JSON.parse(readFileSync(new URL(f, domDir), 'utf8')));
+const hookOk = held.length > 0 && held.every((h) => typeof h?.path === 'string');
+console.log(`  ${hookOk ? 'ok     ' : 'MISSED '} hook: ${held.length} screens saved with the board's own state${held[0] ? ` (e.g. ${JSON.stringify(held[0])})` : ''}`);
+if (!hookOk) failed = true;
+const RULE = { 1: 'covered', 2: 'text-overlap', 3: 'page-error', 4: 'pass-not-backed', 5: 'axe:button-name', 6: 'covered', 7: 'item-lost', 8: 'reload-differs', 9: 'hover-only' };
 benchRecord(import.meta.url, {
   planted: planted.map((p) => ({ id: p.id, rule: RULE[p.id], found: found.some(p.match) })),
   misses: misses.map((m) => ({ id: m.id, found: found.some(m.match) })),

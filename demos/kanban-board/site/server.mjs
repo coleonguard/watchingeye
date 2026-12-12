@@ -6,6 +6,8 @@ import { readFileSync } from 'node:fs';
 const port = Number(process.argv[process.argv.indexOf('--port') + 1] || 4500);
 const here = (f) => new URL(f, import.meta.url);
 const files = {
+  // The optional watchingeye hook (watchingeye/app), served as a module: it does nothing unless watchingeye opened the page.
+  '/eye.js': ['text/javascript', readFileSync(here('../../../dist/app.js'))],
   '/app.js': ['text/javascript', readFileSync(here('./app.js'))],
   '/app.css': ['text/css', readFileSync(here('./app.css'))],
 };

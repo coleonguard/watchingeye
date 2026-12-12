@@ -5,12 +5,14 @@ Small apps with known, planted UI bugs, each swept by watchingeye the way a real
 - **Regression for the library.** Each demo's `expect.mjs` checks that the sweep reports every planted bug (recall) and nothing else above `low` (precision). CI runs them all.
 - **Finding weaknesses.** Each demo was first built by an agent using only the README and the published types, logging every snag in `FRICTION.md`. Those logs drove the fixes and extensions to the library.
 
-| Demo | What it is | Parts of watchingeye it exercises |
-|---|---|---|
-| `ops-dashboard` | Live service-status page polling an API | evidence/truth (`pass-not-backed`), stale data shown as unknown, `kill` scenarios, `scopeOf` |
-| `checkout-wizard` | Multi-step form with validation, dialogs, toasts and a cookie banner | monkey with text input, `covered` controls, focus and dialogs, axe, page errors |
-| `docs-site` | Responsive docs site with long German and Arabic (RTL) strings and a dark theme | clipping, text overlap, truncation, off-palette colours, several viewports |
-| `kanban-board` | Client-routed board with drag and drop, a canvas, and localStorage | `ignore` regions, `ready` hooks, SPA navigation, hand-written flows through `watchFixture` |
+| Demo | What it is | Parts of watchingeye it exercises | Integration it shows |
+|---|---|---|---|
+| `ops-dashboard` | Live service-status page polling an API | evidence/truth (`pass-not-backed`), stale data shown as unknown, `kill` scenarios, `scopeOf` | **Tapes (A, the default):** monkey replays play back what the API said. **Every verdict colour** (`evidence.verdicts`): an amber badge where the API says fail. **Start-up noise:** a 401 before `ready` is info, not a finding |
+| `checkout-wizard` | Multi-step form with validation, dialogs, toasts and a cookie banner | monkey with text input, `covered` controls, focus and dialogs, axe, page errors | **Reset endpoint (C):** `reset: '/__eye/reset'` and `reuse: true`, so replays share one server. **Culprit naming:** a toast that scrolls the page sideways is named |
+| `docs-site` | Responsive docs site with long German and Arabic (RTL) strings and a dark theme | clipping, text overlap, truncation, off-palette colours, several viewports | **Drawing mode** (`data-eye-drawing`): an SVG diagram whose boxes take focus and draw their own mark; its 5 px caption is `tiny-text` |
+| `kanban-board` | Client-routed board with drag and drop, a canvas, and localStorage | `ignore` regions, `ready` hooks, SPA navigation, hand-written flows through `watchFixture` | **In-app hook (B):** `eye({ reset, state })` from `watchingeye/app` clears the board's localStorage before replays and saves its state with each screen. **Hidden information:** a label owner shown only on hover is `hover-only` |
+
+Talos (the project these integrations came from) uses all of them at once: a reset that restarts its hub on a fresh journal and reboots the virtual devices, `reuse`, every verdict colour against the hub's own health and command outcomes (`data-eye-check`), the in-app hook, `data-eye-volatile` on its live timeline, and watchingeye's port and process handling for its UDP hub.
 
 ### What they catch
 

@@ -48,3 +48,6 @@ h1 { font-size: 20px; margin: 4px 0 14px; }
 .danger { color: var(--fail); }
 
 #burndown { position: fixed; left: 16px; bottom: 16px; z-index: 10; background: #15171B; border: 1px solid var(--line); border-radius: 8px; }
+
+.owner-tip { position: fixed; z-index: 30; background: var(--panel, #1A1D23); color: var(--text, #E6E8EB); border: 1px solid var(--line, #2A2E36); border-radius: 6px; padding: 6px 10px; font-size: 13px; pointer-events: none; }
+.owner-tip[hidden] { display: none; }

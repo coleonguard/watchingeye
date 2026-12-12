@@ -16,7 +16,9 @@ function seed(scenario) {
     case 'failing':
       // billing answers HTTP 200 but its health assertion failed; search has never been checked.
       services = NAMES.map((n) => n === 'billing' ? svc(n, 'fail', { httpCode: 200, error: 'balance check returned 0 rows' })
-        : n === 'search' ? svc(n, 'unknown', { updatedAt: null, latencyMs: null }) : svc(n, 'pass'));
+        : n === 'search' ? svc(n, 'unknown', { updatedAt: null, latencyMs: null })
+        // queue's health check failed, and it is slow too.
+        : n === 'queue' ? svc(n, 'fail', { httpCode: 503, latencyMs: 900, error: 'consumer lag 40 min' }) : svc(n, 'pass'));
       break;
     case 'stale':
       // Every service last reported 15 minutes ago.
@@ -32,7 +34,7 @@ function seed(scenario) {
 seed('healthy');
 
 const css = `
-  :root { --ground: #0F1115; --panel: #171A20; --line: #262A33; --text: #E6E8EB; --muted: #9BA1AB; --pass: #4CC38A; --fail: #E5484D; --unknown: #8B8F98; }
+  :root { --ground: #0F1115; --panel: #171A20; --line: #262A33; --text: #E6E8EB; --muted: #9BA1AB; --pass: #4CC38A; --fail: #E5484D; --warn: #D9A441; --unknown: #8B8F98; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--ground); color: var(--text); font: 14px/1.4 Arial, "Liberation Sans", sans-serif; }
   header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
@@ -50,6 +52,7 @@ const css = `
   .badge { display: inline-block; min-width: 64px; text-align: center; padding: 2px 8px; border-radius: 10px; font-weight: 600; font-size: 12px; }
   .badge.pass { color: var(--ground); background: var(--pass); }
   .badge.fail { color: var(--ground); background: var(--fail); }
+  .badge.warn { color: var(--ground); background: var(--warn); }
   .badge.unknown { color: var(--ground); background: var(--unknown); }
   .muted { color: var(--muted); }
   #empty { color: var(--muted); }
@@ -66,7 +69,7 @@ const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>
 <body>
 <header>
   <h1>Ops dashboard</h1>
-  <span id="summary" data-service="fleet" data-tip="fleet">loading…</span>
+  <span id="summary" data-service="fleet" data-eye-check="summary">loading…</span>
   <span id="offline">API unreachable</span>
   <span class="spacer"></span>
   <button id="pause" type="button">Pause polling</button>
@@ -88,7 +91,9 @@ let data = null, paused = false, openName = new URLSearchParams(location.search)
 const ago = (t) => t == null ? 'never' : Math.max(0, Math.round((Date.now() - t) / 1000)) + ' s ago';
 const isStale = (s) => s.updatedAt == null || Date.now() - s.updatedAt > STALE_MS;
 // PLANTED pass-mismatch: the badge is derived from the HTTP code, not the API's own verdict.
-const shown = (s) => isStale(s) ? 'unknown' : s.status === 'unknown' ? 'unknown' : (s.httpCode < 500 ? 'pass' : 'fail');
+// PLANTED verdict colour: a slow service is drawn amber ("slow") before its health is even looked at, so a
+// failed one shows as merely degraded.
+const shown = (s) => isStale(s) ? 'unknown' : s.status === 'unknown' ? 'unknown' : s.latencyMs > 500 ? 'warn' : (s.httpCode < 500 ? 'pass' : 'fail');
 
 function render() {
   const list = data.services;
@@ -146,6 +151,9 @@ document.getElementById('pause').addEventListener('click', (e) => { paused = !pa
 document.getElementById('refresh').addEventListener('click', () => { const p = paused; paused = false; poll(); paused = p; });
 setInterval(() => document.querySelectorAll('.ago').forEach((td) => { td.textContent = ago(td.dataset.t ? Number(td.dataset.t) : null); }), 1000);
 setInterval(poll, 3000);
+// Who is signed in: answers 401 until the session cookie is set by the first status poll. Common start-up
+// noise: watchingeye reports it as info (before the page was ready), never as a finding.
+fetch('/api/me').catch(() => {});
 poll();
 </script>
 </body></html>`;
@@ -157,6 +165,7 @@ createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     return res.end(JSON.stringify({ now: Date.now(), staleAfterMs: STALE_MS, services }));
   }
+  if (url.pathname === '/api/me') { res.writeHead(401, { 'content-type': 'application/json' }); return res.end('{"error":"no session yet"}'); }
   if (url.pathname === '/api/seed' && req.method === 'POST') {
     let b = ''; req.on('data', (d) => (b += d));
     req.on('end', () => { seed(JSON.parse(b || '{}').scenario); res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}'); });

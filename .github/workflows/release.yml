@@ -1,0 +1,32 @@
+name: release
+# Push a tag v<version> (matching package.json) to publish a GitHub release with the packed package attached.
+# Projects can then install a release instead of a commit:
+#   "watchingeye": "https://github.com/coleonguard/watchingeye/releases/download/v0.2.0/watchingeye-0.2.0.tgz"
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: the tag matches package.json
+        run: |
+          v="$(node -p "require('./package.json').version")"
+          test "${GITHUB_REF_NAME}" = "v$v" || { echo "tag ${GITHUB_REF_NAME} but package.json says $v"; exit 1; }
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: dist matches src
+        run: git diff --exit-code -- dist
+      - name: self-test and the example sweep
+        run: pnpm example
+      - run: pnpm pack
+      - name: publish the release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release create "$GITHUB_REF_NAME" watchingeye-*.tgz --title "$GITHUB_REF_NAME" --generate-notes --verify-tag

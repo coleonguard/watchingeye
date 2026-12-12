@@ -109,6 +109,10 @@ const demoCard = async (demo, id, name, h = 240) => {
 };
 await demoCard('checkout-wizard', 'modal-leak', 'demo-checkout-modal-leak', 300);
 await demoCard('ops-dashboard', 'stale-claim', 'demo-ops-stale-claim', 220);
+// The integrations (docs/design/integrations.md): one card each where the finding has a screen to box.
+await demoCard('ops-dashboard', 'verdict-mismatch', 'demo-ops-verdict', 220);
+await demoCard('checkout-wizard', 'sideways-scroll', 'demo-checkout-toast', 260);
+await demoCard('docs-site', 'tiny-text', 'demo-docs-tiny', 240);
 const ops = findings('ops-dashboard').find((x) => x.kind === 'pass-not-backed' && /operational/.test(x.message));
 if (ops?.box && ops.state) await shoot(page, 'demo-ops-operational', findingCard('ops-dashboard', ops, { w: 760, h: 220 }));
 
@@ -129,7 +133,7 @@ if (lost) {
 const bench = JSON.parse(readFileSync(join(root, 'docs', 'benchmark.json'), 'utf8'));
 const rows = bench.rules.filter((r) => r.planted > 0).sort((a, b) => b.planted - a.planted || a.rule.localeCompare(b.rule))
   .map((r) => `<tr><td class="mono">${esc(r.rule)}</td><td class="n">${r.found}/${r.planted}</td><td class="n">${Math.round((100 * r.found) / r.planted)}%</td><td class="n">${r.reported ? `${Math.round((100 * r.known) / r.reported)}%` : '–'}</td></tr>`).join('');
-await shoot(page, 'benchmark', `<div class="card" style="width:max-content"><div class="body"><div class="label">Planted bugs in three demo apps</div>
+await shoot(page, 'benchmark', `<div class="card" style="width:max-content"><div class="body"><div class="label">Planted bugs in four demo apps</div>
   <table><tr><th>rule</th><th style="text-align:right">found</th><th style="text-align:right">recall</th><th style="text-align:right">precision</th></tr>${rows}</table></div></div>`);
 
 // 6. A contact sheet, the page a reviewer agent reads.

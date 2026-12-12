@@ -57,8 +57,10 @@ const CSS = `
   .cookie p { margin: 0; flex: 1; }
   .cookie button { background: #FFFFFF; color: #24292F; }
   .field-title { font-weight: 600; margin: 12px 0 4px; }
-  #toasts { position: fixed; top: 72px; right: 24px; display: flex; flex-direction: column; gap: 8px; z-index: 20; }
-  .toast { background: #24292F; color: #FFFFFF; padding: 10px 16px; border-radius: 6px; }
+  /* PLANTED sideways scroll: the toast stack is placed from the left edge of a fixed-width slot and its toasts do
+     not wrap, so a long toast runs past the right edge and the whole page scrolls sideways. */
+  #toasts { position: absolute; top: 72px; left: calc(100% - 340px); display: flex; flex-direction: column; gap: 8px; z-index: 20; }
+  .toast { white-space: nowrap; background: #24292F; color: #FFFFFF; padding: 10px 16px; border-radius: 6px; }
   .saved { color: #1A7F37; font-weight: 600; }
   .dialog { position: fixed; top: 120px; left: 50%; transform: translateX(-50%); width: 360px; background: #FFFFFF; border: 1px solid #8C959F; border-radius: 8px; padding: 20px; z-index: 30; box-shadow: 0 8px 24px rgba(0,0,0,.2); }
   .dialog h2 { font-size: 18px; margin: 0 0 8px; }
@@ -109,7 +111,7 @@ const $ = (s) => document.querySelector(s);
 const page = document.querySelector('main').dataset.page;
 const api = async (path, opts = {}) => fetch(path, { headers: { 'content-type': 'application/json' }, ...opts, body: opts.body && JSON.stringify(opts.body) });
 const money = (c) => '$' + (c / 100).toFixed(2);
-const toast = (text) => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = text; $('#toasts').append(t); setTimeout(() => t.remove(), 3000); };
+const toast = (text, ms = 3000) => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = text; $('#toasts').append(t); setTimeout(() => t.remove(), ms); };
 const ready = () => document.querySelector('main').setAttribute('data-ready', '');
 
 // Cookie banner: shown until a choice is made. BUG (planted): it sits on top of the fixed "Continue" button.
@@ -208,6 +210,7 @@ async function review() {
     if (res.status === 402) return toast('Card declined');
     if (res.ok) location.href = '/done';
   });
+  if (a) toast('Your address and card are saved for next time: change them on the earlier steps', 15000);
   ready();
 }
 
@@ -220,6 +223,13 @@ createServer(async (req, res) => {
   if (p === '/api/scenario' && req.method === 'POST') { scenario = { ...scenario, ...(await body(req)) }; return json(res, 200, scenario); }
   if (p === '/api/truth') return json(res, 200, { address: { save: { verdict: truth.addressSave, stale: false, title: 'Address saved' } } });
   if (p === '/api/orders') return json(res, 200, { orders });
+  // The optional reset endpoint (C): watchingeye calls it between replays when it reuses one server. Every
+  // session is forgotten (a new visit starts from the scenario again); the scenario itself is left as set.
+  if (p === '/__eye/reset' && req.method === 'POST') {
+    sessions.clear(); truth.addressSave = 'unknown';
+    if (process.env.RESETS_LOG) appendFileSync(process.env.RESETS_LOG, `${new Date().toISOString()}\n`);
+    return json(res, 200, { ok: true });
+  }
   if (p === '/app.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(APP_JS); }
   if (p === '/favicon.ico') { res.writeHead(204); return res.end(); }
   const s = session(req, res);

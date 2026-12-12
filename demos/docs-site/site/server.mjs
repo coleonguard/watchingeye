@@ -146,6 +146,14 @@ const CSS = `
   .toc a { color: var(--muted); text-decoration: none; }
   .callout { position: relative; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px 12px 40px; max-width: 72ch; text-align: justify; }
   .callout p { margin: 0; }
+  .flow { margin: 24px 0; max-width: 100%; overflow-x: auto; }
+  .flow svg { max-width: 100%; height: auto; }
+  .flow .node rect { fill: var(--raised); stroke: var(--line); stroke-width: 1.5; }
+  .flow .node text { fill: var(--text); font-size: 18px; }
+  .flow .node { outline: none; }
+  .flow .node:focus-visible rect { stroke: var(--text); stroke-width: 3; }
+  .flow .arrow { stroke: var(--line); stroke-width: 2; fill: none; }
+  .flow .caption { fill: var(--text); font-size: 5px; }
   .callout .icon { position: absolute; left: 14px; top: 12px; color: var(--warn); font-weight: 700; }
   /* PLANTED (bug 4): the RTL override moves the padding but not the icon, so text runs under it. */
   [dir=rtl] .callout { padding: 12px 40px 12px 16px; }
@@ -241,6 +249,7 @@ ${t.side.map((s, i) => `<li><a href="${['/docs?lang=' + lang, '/docs?lang=' + la
 <span class="k">npx</span> lumen build --out <span class="s">./site</span> --concurrency <span class="n">4</span> --base-url <span class="s">https://docs.example.com/my-very-long-project-name/</span></code></pre>
 <h2 id="configure">${esc(t.sections[1][1])}</h2><p>${esc(t.p2)}</p>
 <div class="callout" role="note"><span class="icon" aria-hidden="true">!</span><p>${esc(t.callout)}</p></div>
+${FLOW}
 <h2 id="deploy">${esc(t.sections[2][1])}</h2><p>${esc(t.p3)}</p>
 <h2 id="themes">${esc(t.sections[3][1])}</h2><p>${esc(t.p4)}</p>
 </article>
@@ -271,6 +280,15 @@ ${t.releases.map(([v, s]) => `<section class="release"><h2>${v}</h2><p>${esc(s)}
   notFound: (t, lang) => [t.nfTitle, `<h1>${esc(t.nfTitle)}</h1><p>${esc(t.nfText)}</p><p><a href="/?lang=${lang}">${esc(t.back)}</a></p>`],
 };
 
+// How a build flows, as a drawing (data-eye-drawing): its boxes take focus and draw their own focus mark, and its
+// spacing and corners are the drawing's own, not the page's scales.
+// PLANTED tiny text: the arrow's caption is drawn at 5 px on screen, too small to read at any width.
+const FLOW = `<figure class="flow"><svg data-eye-drawing role="group" aria-label="Build flow" viewBox="0 0 600 120" width="600" height="120">
+  <g class="node" tabindex="0" role="img" aria-label="Sources: your Markdown files"><rect x="6" y="30" width="150" height="60" rx="7"/><text x="81" y="66" text-anchor="middle">Sources</text></g>
+  <g class="node" tabindex="0" role="img" aria-label="Build: renders pages on your machine"><rect x="225" y="30" width="150" height="60" rx="7"/><text x="300" y="66" text-anchor="middle">Build</text></g>
+  <g class="node" tabindex="0" role="img" aria-label="Site: static pages and a local search index"><rect x="444" y="30" width="150" height="60" rx="7"/><text x="519" y="66" text-anchor="middle">Site</text></g>
+  <path class="arrow" d="M156 60 H225 M375 60 H444"/><text class="caption" x="410" y="52" text-anchor="middle">offline</text>
+</svg></figure>`;
 const HERO = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200"><rect width="320" height="200" rx="12" fill="#161B22"/>
 <rect x="24" y="28" width="180" height="14" rx="4" fill="#58A6FF"/><rect x="24" y="58" width="260" height="8" rx="4" fill="#30363D"/>
 <rect x="24" y="76" width="230" height="8" rx="4" fill="#30363D"/><rect x="24" y="94" width="250" height="8" rx="4" fill="#30363D"/>

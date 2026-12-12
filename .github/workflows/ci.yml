@@ -1,8 +1,24 @@
 name: ci
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch replaces a run still going.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
-  test:
+  # Fast: types, unit tests, and the committed dist matching src (projects install watchingeye from a commit,
+  # so dist is what they run).
+  check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -13,11 +29,65 @@ jobs:
       - run: pnpm test
       - name: dist matches src
         run: pnpm build && git diff --exit-code -- dist
-      - run: pnpm exec playwright install --with-deps chromium
+
+  # The self-test (one planted bug per rule, in a real browser) and the example sweep's exact findings.
+  example:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
       - name: self-test and the example sweep
         run: pnpm example
-      - name: benchmark (each demo must find its planted bugs; recall per rule must not drop below docs/benchmark.json)
-        run: node bin/bench.mjs --check
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: example-run, path: .watchingeye/run/, include-hidden-files: true, if-no-files-found: ignore }
+
+  # Each demo app is swept in its own job and judged by its expect.mjs: every planted bug found, nothing
+  # unexpected above low, and its integration (tape, hook, reset endpoint, drawing) shown working.
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        demo: [ops-dashboard, checkout-wizard, docs-site, kanban-board]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      # The sweep exits 1 when it finds problems, which a demo is built to have: its judge decides.
+      - name: sweep ${{ matrix.demo }}
+        run: npx playwright test -c demos/${{ matrix.demo }}/playwright.config.ts || echo "sweep exit $?"
+      - name: judge ${{ matrix.demo }}
+        run: node demos/${{ matrix.demo }}/expect.mjs
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: watchingeye-example, path: .watchingeye/, if-no-files-found: ignore }
+        with:
+          name: demo-${{ matrix.demo }}
+          path: demos/${{ matrix.demo }}/.watchingeye/run/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Recall per rule over all demos must not drop below docs/benchmark.json; the table goes in the run summary.
+  bench:
+    needs: demo
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/download-artifact@v4
+        with: { pattern: demo-*, path: artifacts }
+      - name: put each run back where its demo keeps it
+        run: |
+          shopt -s nullglob
+          for d in artifacts/demo-*; do
+            name="${d#artifacts/demo-}"
+            mkdir -p "demos/$name/.watchingeye/run"
+            cp -R "$d/." "demos/$name/.watchingeye/run/"
+          done
+      - name: benchmark against the baseline
+        run: node bin/bench.mjs --check --judge-only

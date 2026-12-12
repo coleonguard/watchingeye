@@ -23,9 +23,13 @@ export default defineEye({
     { name: 'empty', about: 'Zero services registered', setup: async (app) => { await seed(app, 'empty'); return ['/']; } },
     { name: 'gone', about: 'The API stops answering mid-session', setup: async (app) => { await seed(app, 'healthy'); return ['/']; }, after: async (app) => app.kill!(), expected: [/ERR_CONNECTION_REFUSED|Failed to fetch/] },
   ],
-  theme: { ground: '#0F1115', accents: { pass: '#4CC38A', fail: '#E5484D', panel: '#171A20' }, forbidden: ['purple', 'pink'] },
+  theme: { ground: '#0F1115', accents: { pass: '#4CC38A', fail: '#E5484D', warn: '#D9A441', panel: '#171A20' }, forbidden: ['purple', 'pink'] },
+  // Ready once the first status has drawn: anything before that (the 401 from /api/me) is start-up noise.
+  ready: async (page) => { await page.locator('#rows tr, #empty:not([hidden])').first().waitFor({ state: 'attached', timeout: 10_000 }); },
+  // Replays (A, the default): the monkey records what the API said, and its replays play that tape back.
   evidence: {
-    pass: '#4CC38A',
+    // Every verdict colour is checked against the API, not only green.
+    verdicts: { pass: '#4CC38A', warn: '#D9A441', fail: '#E5484D' },
     scopeAttr: 'data-service',
     // The API is the truth: one scope per service, plus "fleet" for the header summary.
     async truth(app) {
