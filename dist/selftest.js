@@ -406,6 +406,31 @@ export function selftest(eye) {
         await keyboardWalk(p, { scenario: 'selftest', test: 'keys' }, 5);
         expect(mine('keys').map((f) => `${f.kind} ${f.selector}`)).toEqual(['focus-unmarked button["Bare"]']);
     });
+    test('a heading a late load redrew once is not text that changes on its own: a rename a reload loses there is still found', async ({ page: p }) => {
+        const html = page(`<h1 id="title"></h1><button id="rename">Rename</button>
+      <script>
+        const title = document.getElementById('title');
+        // The second load (the first reload) races a late board: drawn as one board, then redrawn as another, once.
+        const n = Number(sessionStorage.getItem('loads') || 0) + 1; sessionStorage.setItem('loads', String(n));
+        if (n === 2) { title.textContent = 'Ops'; setTimeout(() => { title.textContent = localStorage.getItem('title') || 'Sprint 12'; }, 700); }
+        else title.textContent = localStorage.getItem('title') || 'Sprint 12';
+        // The bug: the rename is saved under a key the load does not read.
+        document.getElementById('rename').onclick = () => { title.textContent = 'Roadmap'; localStorage.setItem('titles', 'Roadmap'); };
+      </script>`);
+        await p.route('http://127.0.0.1:9/raced', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+        const got = [];
+        const probe = new Prober(p, (f) => got.push(`${f.kind} ${f.message}`), () => p.waitForLoadState('domcontentloaded'));
+        await p.goto('http://127.0.0.1:9/raced');
+        await probe.look();
+        await probe.look();
+        await probe.reload();
+        await p.waitForTimeout(500);
+        await probe.look();
+        await p.click('#rename');
+        await probe.look();
+        await probe.reload();
+        expect(got.filter((x) => x.startsWith('reload-differs')), got.join('\n')).toEqual([expect.stringContaining('Roadmap')]);
+    });
     test('probes across actions: a reload that loses a rename, a drag that loses a card, a double order, focus dropped by a dialog, an undo that does not undo; each clean twin is quiet', async ({ page: p }) => {
         const html = page(`
       <h1 id="title"></h1><button id="rename">Rename</button><aside id="drawer" hidden><h2>Edit card</h2></aside><span id="err"></span><span id="status"></span><section id="summary"><p>Summary text</p></section>

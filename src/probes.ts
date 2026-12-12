@@ -254,11 +254,11 @@ export class Prober {
     if (after.focus === 'body') this.report({ at: Date.now(), source: 'probe', kind: 'focus-lost', severity: 'medium', url: this.where(), selector: opener, message: `Closing the dialog opened by ${opener} left focus on the page, not on ${opener}: a keyboard user starts over` });
   }
 
-  /** Places whose text changes with no action (a clock, a polled status), by page: comparisons skip them. */
-  private volatile = new Map<string, Set<string>>();
+  /** Places whose text changes with no action (a clock, a polled status): per page, how many looks it changed in. */
+  private volatile = new Map<string, Map<string, number>>();
 
   /**
-   * Look twice with no action between: what changed on its own is volatile on this page from now on. Returns
+   * Look twice with no action between: what changes on its own is volatile on this page (see below). Returns
    * every text seen at a volatile place, in these snapshots or the ones given.
    */
   private async drift(...others: (Snap | null)[]): Promise<Set<string>> {
@@ -266,9 +266,13 @@ export class Prober {
     await this.page.waitForTimeout(600);
     const b = await snap(this.page);
     const url = (b ?? a)?.url.split('#')[0] ?? '';
-    const places = this.volatile.get(url) ?? new Set<string>();
-    if (a && b) for (const at of new Set([...Object.keys(a.els), ...Object.keys(b.els)])) if (a.els[at] !== b.els[at]) places.add(at);
-    this.volatile.set(url, places);
+    // Volatile: changed in this look, or in two earlier ones. Text that changes on its own (a clock) keeps
+    // changing; a late load that redrew a heading once does not make that heading volatile for good.
+    const seen = this.volatile.get(url) ?? new Map<string, number>();
+    const now = new Set<string>();
+    if (a && b) for (const at of new Set([...Object.keys(a.els), ...Object.keys(b.els)])) if (a.els[at] !== b.els[at]) { now.add(at); seen.set(at, (seen.get(at) ?? 0) + 1); }
+    this.volatile.set(url, seen);
+    const places = new Set([...now, ...[...seen].filter(([, n]) => n >= 2).map(([at]) => at)]);
     const texts = new Set<string>();
     for (const x of [a, b, ...others]) if (x) for (const at of places) if (x.els[at] !== undefined) texts.add(x.els[at]!);
     return texts;
