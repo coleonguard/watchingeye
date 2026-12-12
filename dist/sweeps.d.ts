@@ -29,4 +29,8 @@ export type ReproRecord = {
     selector?: string;
     prefix: Step[];
     slow?: boolean;
+    /** live: a fresh app shows it; tape: only the recorded run does (what the page was told, when). */
+    mode?: 'live' | 'tape';
+    /** Why the written spec does not compile (it is kept as <id>.broken.ts). */
+    broken?: string[];
 };

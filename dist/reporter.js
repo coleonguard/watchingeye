@@ -48,7 +48,7 @@ export async function summarise(o = {}) {
             const r = JSON.parse(readFileSync(join(reproDir, file), 'utf8'));
             const f = merged.find((m) => m.id === r.id);
             if (f)
-                f.repro = { reproduced: r.reproduced, from: r.from, steps: r.steps, replays: r.replays, ...(r.spec ? { spec: r.spec } : {}) };
+                f.repro = { reproduced: r.reproduced, from: r.from, steps: r.steps, replays: r.replays, ...(r.spec ? { spec: r.spec } : {}), ...(r.mode ? { mode: r.mode } : {}), ...(r.broken ? { broken: r.broken } : {}) };
         }
     // Run to run: compare with the kept runs, then keep this one.
     const runFile = join(run, 'run.json');
@@ -113,7 +113,7 @@ export function report(merged, states, raw, title = 'UI sweep', skipped = [], di
             for (const other of (f.messages ?? []).slice(1))
                 lines.push(`  - also: ${other}`);
             if (f.repro?.reproduced)
-                lines.push(`  - replay: ${f.repro.steps} step${f.repro.steps === 1 ? '' : 's'} (shrunk from ${f.repro.from} in ${f.repro.replays} replays): \`${relative(process.cwd(), f.repro.spec ?? '')}\``);
+                lines.push(`  - replay: ${f.repro.steps} step${f.repro.steps === 1 ? '' : 's'} (shrunk from ${f.repro.from} in ${f.repro.replays} replays${f.repro.mode === 'tape' ? ', on the recorded tape: it does not show on a fresh app' : ''}): \`${relative(process.cwd(), f.repro.spec ?? '')}\`${f.repro.broken ? ` (does not compile: ${f.repro.broken[0]})` : ''}`);
             else if (f.repro)
                 lines.push(`  - replay: did not show again in a fresh app after the same ${f.repro.from} steps (flaky, or it needs timing the replay lacks)`);
         }

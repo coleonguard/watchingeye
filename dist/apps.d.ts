@@ -3,6 +3,13 @@ import type { App, Eye, Scenario } from './config.js';
 export declare function freePort(): Promise<number>;
 /** Start the app for a scenario on a free port, and remember its process so teardown can stop it. */
 export declare function launch<A extends App, S extends Scenario<A>>(eye: Eye<A, S>, scenario: S): Promise<A>;
+/**
+ * Put a running app back to a fresh state through the eye's `reset`: a path is POSTed to the app (or a full URL
+ * is), a function is called with the app. Does nothing when the eye has no reset.
+ */
+export declare function resetApp<A extends App>(eye: {
+    reset?: string | ((app: A) => Promise<void>);
+}, app: A): Promise<void>;
 /** The URL that opens a path logged in. */
 export declare const openUrl: (app: App, path?: string) => string;
 /**

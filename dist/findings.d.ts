@@ -71,6 +71,8 @@ export type Merged = Finding & {
         steps: number;
         replays: number;
         spec?: string;
+        mode?: 'live' | 'tape';
+        broken?: string[];
     };
 };
 /** A selector with attribute values dropped: span[data-tip="Billing: pass"] and span[data-tip="Search: pass"] are one kind of element. */

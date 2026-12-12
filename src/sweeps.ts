@@ -1,7 +1,10 @@
 import { type Browser, type Page, test } from '@playwright/test';
-import { existsSync, appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, appendFileSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { launch, openUrl } from './apps.js';
+import { appReset } from './hook.js';
+import { checkSpec } from './speccheck.js';
+import { recordTape, type Tape } from './tape.js';
 import { DEFAULT_VIEWPORTS, flag, picked, scrub, type App, type Eye, type Scenario } from './config.js';
 import { explorbotBin, qaAgentBin, runExplorbot, runQaAgent } from './crawlers.js';
 import { hoverWalk, keyboardWalk, monkey, openAndWait, readyAgain } from './drive.js';
@@ -81,8 +84,12 @@ export function monkeys<A extends App, S extends Scenario<A>>(eye: Eye<A, S>) {
           const ctx = await browser.newContext({ viewport: (eye.viewports ?? DEFAULT_VIEWPORTS)[0] });
           const page = await ctx.newPage();
           const obs = await observe(page, eye, { scenario: sc.name, test: `monkey#${seed}`, noPass: sc.noPass, maxStates: 80, axe: false, truth: truthFor(eye, app), expected: sc.expected });
-          // The first path, as the docs say: scenarios list the main screen first.
+          // Everything the page is told, so a replay that does not show the problem live can replay the run itself.
+          const rec = await recordTape(page);
+          // The first path, as the docs say: scenarios list the main screen first. The app's own state starts fresh
+          // (watchingeye/app), as it will in every replay.
           await openAndWait(page, openUrl(app, paths[0]), eye);
+          if (await appReset(page)) await openAndWait(page, openUrl(app, paths[0]), eye);
           mkdirSync(join(runDir(), 'monkey'), { recursive: true });
           // Written as it goes, so a run that hangs still says what it last did.
           const file = join(runDir(), 'monkey', `${sc.name}-${seed}.txt`);
@@ -96,13 +103,16 @@ export function monkeys<A extends App, S extends Scenario<A>>(eye: Eye<A, S>) {
           mkdirSync(join(runDir(), 'coverage'), { recursive: true });
           writeFileSync(join(runDir(), 'coverage', `${sc.name}-${seed}.json`), JSON.stringify({ scenario: sc.name, ...graph.toJSON() }));
           await obs.done();
+          const tape = rec.tape();
+          mkdirSync(join(runDir(), 'tapes'), { recursive: true });
+          writeFileSync(join(runDir(), 'tapes', `${sc.name}-${seed}.json`), JSON.stringify(tape));
           await ctx.close();
           await stop();
           const sh = eye.monkey?.shrink;
           if (sh !== false && !flag('WATCHINGEYE_NO_SHRINK')) {
             const budget = { max: sh?.max ?? 3, replays: sh?.replays ?? 40, seconds: sh?.seconds ?? 120, parallel: sh?.parallel ?? 3 };
             test.setTimeout(600_000 + budget.max * (budget.seconds + 30) * 1000);
-            await shrinkFound(browser, eye, sc, `monkey#${seed}`, did, budget);
+            await shrinkFound(browser, eye, sc, `monkey#${seed}`, did, budget, tape);
           }
         } finally { await stop(); }
       });
@@ -171,13 +181,17 @@ async function discover<A extends App>(page: Page, app: A, listed: string[], eye
 }
 
 /** What a replay found out about one problem: written as run/repro/<id>.json, read by the report. */
-export type ReproRecord = { id: string; kind: string; scenario: string; reproduced: boolean; from: number; steps: number; replays: number; spec?: string; message: string; selector?: string; prefix: Step[]; slow?: boolean };
+export type ReproRecord = { id: string; kind: string; scenario: string; reproduced: boolean; from: number; steps: number; replays: number; spec?: string; message: string; selector?: string; prefix: Step[]; slow?: boolean;
+  /** live: a fresh app shows it; tape: only the recorded run does (what the page was told, when). */
+  mode?: 'live' | 'tape';
+  /** Why the written spec does not compile (it is kept as <id>.broken.ts). */
+  broken?: string[] };
 
 /**
  * Shrink each problem the monkey found (worst first, up to `max`) to the fewest steps that still show it, by
  * replaying subsets in a fresh app (ddmin), and write a Playwright spec that fails while it is there.
  */
-async function shrinkFound<A extends App, S extends Scenario<A>>(browser: Browser, eye: Eye<A, S>, sc: S, testName: string, steps: Step[], budget: { max: number; replays: number; seconds: number; parallel: number }) {
+async function shrinkFound<A extends App, S extends Scenario<A>>(browser: Browser, eye: Eye<A, S>, sc: S, testName: string, steps: Step[], budget: { max: number; replays: number; seconds: number; parallel: number }, tape?: Tape) {
   const RANK = { high: 0, medium: 1, low: 2, info: 3 } as const;
   const mine = findings().filter((f) => f.scenario === sc.name && f.test === testName && (f.severity === 'high' || f.severity === 'medium') && f.kind !== 'page-unresponsive');
   const first = new Map<string, Finding>();
@@ -189,10 +203,15 @@ async function shrinkFound<A extends App, S extends Scenario<A>>(browser: Browse
   // So `npx playwright test -c <out>/run/repro` runs the specs where they are.
   writeFileSync(join(dir, 'playwright.config.ts'), "export default { testDir: '.', timeout: 120_000, workers: 1 };\n");
   const vp = (eye.viewports ?? DEFAULT_VIEWPORTS)[0];
+  // With a reset and `reuse`, one app serves every replay, reset in between: one replay at a time.
+  const shared = eye.reuse && eye.reset ? await launch(eye, sc) : undefined;
+  const parallel = shared ? 1 : budget.parallel;
+  try {
   for (const [id, f] of picks) {
     const prefix = steps.filter((s) => (s.at ?? 0) < (f.at ?? Infinity));
-    const deadline = Date.now() + budget.seconds * 1000;
+    let deadline = Date.now() + budget.seconds * 1000;
     let replays = 0;
+    let onTape = false;
     // A slow replay (for findings that need time) waits longer between steps and for each control.
     const shows = async (xs: Step[], slow?: boolean) => {
       if (Date.now() > deadline) return false;
@@ -200,22 +219,29 @@ async function shrinkFound<A extends App, S extends Scenario<A>>(browser: Browse
       const ctx = await browser.newContext({ viewport: vp });
       try {
         const page = await ctx.newPage();
-        const r = await reproduce(page, eye, { scenario: sc.name });
+        const r = await reproduce(page, eye, { scenario: sc.name, ...(shared ? { app: shared } : {}), ...(onTape && tape ? { tape } : {}) });
         await play(page, xs, slow ? 4000 : 1500, r.add, slow ? 600 : 150, r.probe);
         await page.waitForTimeout(slow ? 1500 : 400);
         return (await r.found()).some((g) => stableId(g) === id);
       } catch { return false; } finally { await ctx.close(); }
     };
     const rec: ReproRecord = { id, kind: f.kind, scenario: sc.name, reproduced: false, from: prefix.length, steps: prefix.length, replays: 0, message: f.message, ...(f.selector ? { selector: f.selector } : {}), prefix };
-    const small = await shrink(prefix, shows, { replays: budget.replays, parallel: budget.parallel });
+    let small = await shrink(prefix, shows, { replays: budget.replays, parallel });
+    // Not shown live (the world moved on: time, the server's state): replay the recorded run itself.
+    if (!small.reproduced && tape) { onTape = true; deadline = Date.now() + budget.seconds * 1000; small = await shrink(prefix, shows, { replays: budget.replays, parallel }); }
     if (small.reproduced) {
       const minimal = small.items.map(({ at: _a, ...s }) => s as Step);
       const rel = eye.file ? relative(dir, eye.file).replace(/\\/g, '/') : undefined;
       const spec = join(dir, `${id}.spec.ts`);
-      writeFileSync(spec, specFor({ id, kind: f.kind, message: f.message, scenario: sc.name, steps: minimal, eyeImport: rel ? (rel.startsWith('.') ? rel : `./${rel}`) : undefined, replays, from: prefix.length, slow: small.slow }));
-      Object.assign(rec, { reproduced: true, steps: minimal.length, spec, slow: small.slow });
+      if (onTape && tape) writeFileSync(join(dir, `${id}.tape.json`), JSON.stringify(tape));
+      writeFileSync(spec, specFor({ id, kind: f.kind, message: f.message, scenario: sc.name, steps: minimal, eyeImport: rel ? (rel.startsWith('.') ? rel : `./${rel}`) : undefined, replays, from: prefix.length, slow: small.slow, ...(onTape ? { tape: `${id}.tape.json` } : {}) }));
+      Object.assign(rec, { reproduced: true, steps: minimal.length, spec, slow: small.slow, mode: onTape ? 'tape' : 'live' });
+      // A spec that does not compile is no regression test: keep it aside and say why.
+      const errors = await checkSpec(spec);
+      if (errors.length) { const broken = spec.replace(/\.spec\.ts$/, '.broken.ts'); renameSync(spec, broken); Object.assign(rec, { spec: broken, broken: errors }); }
     }
     rec.replays = replays;
     writeFileSync(join(dir, `${id}.json`), JSON.stringify(rec, null, 2));
   }
+  } finally { await shared?.close(); }
 }

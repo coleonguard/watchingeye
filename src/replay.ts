@@ -1,5 +1,9 @@
-import type { Locator, Page } from '@playwright/test';
-import { launch, openUrl } from './apps.js';
+import { type Locator, type Page, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { launch, openUrl, resetApp } from './apps.js';
+import { appReset } from './hook.js';
+import { playTape, type Tape } from './tape.js';
 import type { App, Eye, Scenario } from './config.js';
 import { coveredClick, interceptedBy, openAndWait, readyAgain } from './drive.js';
 import { type Finding, stableId } from './findings.js';
@@ -166,7 +170,7 @@ export function eyeOf<E = Eye>(m: Record<string, unknown>): E {
 }
 
 /** A Playwright spec that replays the steps in a fresh app and fails while the problem (by stable id) is there. */
-export function specFor(o: { id: string; kind: string; message: string; scenario: string; steps: Step[]; eyeImport?: string; replays?: number; from?: number; slow?: boolean }): string {
+export function specFor(o: { id: string; kind: string; message: string; scenario: string; steps: Step[]; eyeImport?: string; replays?: number; from?: number; slow?: boolean; tape?: string }): string {
   const imp = o.eyeImport ? `import * as eyeFile from ${q(o.eyeImport)};` : `import * as eyeFile from './eye.config'; // fix this path: the file that exports your defineEye(...)`;
   const one = o.message.replace(/\s+/g, ' ').slice(0, 200);
   return [
@@ -181,7 +185,8 @@ export function specFor(o: { id: string; kind: string; message: string; scenario
     `test.describe.configure({ mode: 'serial' });`,
     '',
     `test(${q(`${o.kind} ${o.id} does not come back`)}, async ({ page }) => {`,
-    `  const eye_ = await reproduce(page, eye, { scenario: ${q(o.scenario)} });`,
+    ...(o.tape ? ['  // It showed only on the recorded tape (what the page was told during the run, at the time it was told).'] : []),
+    `  const eye_ = await reproduce(page, eye, { scenario: ${q(o.scenario)}${o.tape ? `, tape: ${q(o.tape)}` : ''} });`,
     `  // ${o.kind}: ${one}`,
     // The screen before an undo, to compare with after it: declared once, set before each undo.
     ...(o.steps.some((x) => x.op === 'undo') ? ['  let before: NonNullable<Awaited<ReturnType<typeof snap>>>;'] : []),
@@ -198,16 +203,20 @@ export function specFor(o: { id: string; kind: string; message: string; scenario
  * For replay specs: start the scenario's app, open its first page under the observer, and later check that a
  * problem (by stable id) did not show. The app stops when the page closes.
  */
-export async function reproduce<A extends App, S extends Scenario<A>>(page: Page, eye: Eye<A, S>, o: { scenario: string }) {
+export async function reproduce<A extends App, S extends Scenario<A>>(page: Page, eye: Eye<A, S>, o: { scenario: string; tape?: string | Tape; app?: A }) {
   const sc = eye.scenarios.find((s) => s.name === o.scenario);
   if (!sc) throw new Error(`no scenario named ${o.scenario} in this eye`);
-  const app = await launch(eye, sc);
-  page.once('close', () => { void app.close(); });
+  // A running app handed in (shrinking with `reuse`) is reset through the eye's reset; otherwise a fresh one starts.
+  const app = o.app ?? (await launch(eye, sc));
+  if (o.app) await resetApp(eye, app); else page.once('close', () => { void app.close(); });
+  if (o.tape) await playTape(page, typeof o.tape === 'string' ? (JSON.parse(readFileSync(tapePath(o.tape), 'utf8')) as Tape) : o.tape);
   const seen: Finding[] = [];
   const truth = eye.evidence?.truth ? () => eye.evidence!.truth!(app) : undefined;
   const obs = await observe(page, eye, { scenario: o.scenario, test: 'replay', axe: false, truth, noPass: sc.noPass, expected: sc.expected, sink: (f) => seen.push(f) });
   const paths = await sc.setup(app);
   await openAndWait(page, openUrl(app, paths[0]), eye);
+  // The app's own browser-side state back to a fresh start (watchingeye/app), then its first page again.
+  if (await appReset(page)) await openAndWait(page, openUrl(app, paths[0]), eye);
   const add = (f: Omit<Finding, 'scenario'>) => { seen.push({ ...f, scenario: o.scenario }); };
   const probe = new Prober(page, add, () => readyAgain(page, eye), eye.secrets);
   probe.idle = () => obs.idle();
@@ -224,4 +233,12 @@ export async function reproduce<A extends App, S extends Scenario<A>>(page: Page
       if (hit.length) throw new Error(`the problem is still there: ${hit[0]!.kind} ${hit[0]!.selector ?? ''} ${hit[0]!.message}`);
     },
   };
+}
+
+/** A tape named in a replay spec: relative to the spec file when run as a test, else to the working directory. */
+function tapePath(p: string): string {
+  if (isAbsolute(p)) return p;
+  let base = process.cwd();
+  try { base = dirname(test.info().file); } catch { /* not inside a test */ }
+  return resolve(base, p);
 }

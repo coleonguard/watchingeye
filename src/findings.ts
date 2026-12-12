@@ -78,7 +78,7 @@ export type Merged = Finding & {
   /** The different messages it was reported with (up to 5): one problem can have several causes across scenarios. */
   messages: string[];
   /** What replaying the monkey's steps found out (see run/repro). */
-  repro?: { reproduced: boolean; from: number; steps: number; replays: number; spec?: string };
+  repro?: { reproduced: boolean; from: number; steps: number; replays: number; spec?: string; mode?: 'live' | 'tape'; broken?: string[] };
 };
 
 /** A selector with attribute values dropped: span[data-tip="Billing: pass"] and span[data-tip="Search: pass"] are one kind of element. */

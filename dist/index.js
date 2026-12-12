@@ -17,3 +17,7 @@ export { Prober, snap, textDiff } from './probes.js';
 export { Graph, summarise as coverageSummary } from './coverage.js';
 export { Agent, mcpHandler, playwright as playwrightRunner } from './agent.js';
 export { checkStyle, inferStyle, loadStyle, parseYaml, styleYaml, themeOf } from './style.js';
+export { recordTape, playTape, TapePlayer } from './tape.js';
+export { appReset, appState } from './hook.js';
+export { checkSpec } from './speccheck.js';
+export { resetApp } from './apps.js';

@@ -9,6 +9,7 @@ import { palette, parseColor, type Palette } from './color.js';
 import { DEFAULT_AXE_TAGS, flag, scrub, type App, type Eye, type Truth } from './config.js';
 import { baselinesDir, type Finding, record, runDir } from './findings.js';
 import { settled } from './probes.js';
+import { appState } from './hook.js';
 import { installEye, type InPageOptions, type Seen } from './inpage.js';
 import { checkStyle } from './style.js';
 import { claimedAge_ms, countClaims, type Fact, factsFrom, namedIn, successWords } from './facts.js';
@@ -197,6 +198,13 @@ async function capture(page: Page, sig: string, ctx: Ctx, add: Add, pre?: Seen) 
   const shot = join(shots, `${state}.png`);
   mkdirSync(shots, { recursive: true });
   const png = await page.screenshot({ path: shot, scale: 'css', animations: 'disabled', caret: 'hide' });
+  // The screen's DOM, and what the app said it held (watchingeye/app), next to the screenshot.
+  const domDir = join(runDir(), 'dom');
+  mkdirSync(domDir, { recursive: true });
+  const html = await within(page.content(), 5_000).catch(() => '');
+  if (html) writeFileSync(join(domDir, `${state}.html`), html);
+  const held = await within(appState(page), 3_000).catch(() => undefined);
+  if (held !== undefined) writeFileSync(join(domDir, `${state}.state.json`), JSON.stringify(held, null, 2));
   const url = scrub(page.url(), secrets);
   record.state({ state, scenario: o.scenario, test: o.test, url, viewport: vp, shot, title: m.title, at: Date.now(), ...(late ? { late: true } : {}) });
   const at = { state, url };

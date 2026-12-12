@@ -81,7 +81,7 @@ async function main() {
                 const f = s.finding;
                 say(`${f.id} ${f.severity} ${f.kind}\n${f.message}\nwhere: ${(f.places ?? []).join(', ')} in ${f.scenarios.join(', ')}${f.selector ? `\nselector: ${f.selector}` : ''}${s.screenshot ? `\nscreenshot: ${s.screenshot}` : ''}`);
                 if (s.replay)
-                    say(s.replay.reproduced ? `replay: ${s.replay.steps} steps (from ${s.replay.from}): ${s.replay.spec}` : `replay: did not show again after ${s.replay.from} steps`);
+                    say(s.replay.reproduced ? `replay: ${s.replay.steps} steps (from ${s.replay.from})${s.replay.mode === 'tape' ? ' on the recorded tape' : ''}: ${s.replay.spec}${s.replay.broken ? ` (does not compile: ${s.replay.broken[0]})` : ''}` : `replay: did not show again after ${s.replay.from} steps`);
             }
             return 0;
         }

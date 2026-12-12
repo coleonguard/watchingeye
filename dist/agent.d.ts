@@ -26,6 +26,8 @@ type Repro = {
     replays: number;
     spec?: string;
     slow?: boolean;
+    mode?: 'live' | 'tape';
+    broken?: string[];
 };
 export declare class Agent {
     private o;

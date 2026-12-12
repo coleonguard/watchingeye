@@ -8,6 +8,8 @@ export function installEye(o) {
     if (w.__eyeInstalled)
         return;
     w.__eyeInstalled = true;
+    // The hook watchingeye/app registers with: the app's own reset and state.
+    w.__watchingeye = { app: null, register(a) { this.app = a; } };
     // Writes to storage count as "the app saved something": the reload probe follows them.
     w.__eyeWrites = 0;
     for (const name of ['setItem', 'removeItem']) {

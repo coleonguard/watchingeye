@@ -32,6 +32,18 @@ export async function launch<A extends App, S extends Scenario<A>>(eye: Eye<A, S
   return app;
 }
 
+/**
+ * Put a running app back to a fresh state through the eye's `reset`: a path is POSTed to the app (or a full URL
+ * is), a function is called with the app. Does nothing when the eye has no reset.
+ */
+export async function resetApp<A extends App>(eye: { reset?: string | ((app: A) => Promise<void>) }, app: A): Promise<void> {
+  if (!eye.reset) return;
+  if (typeof eye.reset === 'function') { await eye.reset(app); return; }
+  const url = /^https?:/.test(eye.reset) ? eye.reset : `${app.url}${eye.reset}`;
+  const r = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(30_000) });
+  if (!r.ok) throw new Error(`reset: POST ${url} answered ${r.status}`);
+}
+
 /** The URL that opens a path logged in. */
 export const openUrl = (app: App, path = '/') => (app.open ? app.open(path) : `${app.url}${path}`);
 

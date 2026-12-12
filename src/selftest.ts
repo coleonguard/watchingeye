@@ -5,6 +5,8 @@ import { hoverWalk, keyboardWalk, monkey } from './drive.js';
 import { type Finding, findings } from './findings.js';
 import { type Looks, observe } from './observe.js';
 import { Prober, snap } from './probes.js';
+import { appReset, appState } from './hook.js';
+import { playTape, recordTape } from './tape.js';
 
 const CANDIDATES = ['#8B5CF6', '#F97316', '#EC4899', '#EAB308', '#06B6D4', '#3B82F6', '#22C55E', '#EF4444'];
 
@@ -732,6 +734,61 @@ export function selftest<A extends App, S extends Scenario<A>>(eye: Eye<A, S> | 
     await obs.done();
     const got = mine('verdicts').filter((f) => /verdict-mismatch|pass-not-backed|pass-unmatched/.test(f.kind)).map((f) => `${f.kind} ${f.severity} ${(f.extra as { check?: string } | undefined)?.check ?? ''}`).sort();
     expect(got).toEqual(['pass-not-backed high link', 'verdict-mismatch high link', 'verdict-mismatch medium disk', 'verdict-mismatch medium power']);
+  });
+
+
+  test('a tape replays what the page was told, event streams included, whatever the server says now', async ({ page: p, browser }) => {
+    const html = page(`<h1>Live</h1><p id="n"></p><p id="ev"></p>
+      <script>
+        fetch('/api/n').then((r) => r.json()).then((j) => { n.textContent = 'n=' + j.n; });
+        const es = new EventSource('/events');
+        es.addEventListener('state', (e) => { ev.textContent = 'state ' + e.data; });
+        es.onmessage = (e) => { ev.textContent += ' msg ' + e.data; };
+      </script>`);
+    let n = 0;
+    const serve = async (pg: typeof p, sse: string) => {
+      await pg.route('http://127.0.0.1:9/tape', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+      await pg.route('http://127.0.0.1:9/api/n', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ n: ++n }) }));
+      await pg.route('http://127.0.0.1:9/events', (r) => r.fulfill({ contentType: 'text/event-stream', body: sse }));
+    };
+    await serve(p, 'event: state\ndata: armed\n\ndata: hello\n\nretry: 60000\n\n');
+    const rec = await recordTape(p);
+    await p.goto('http://127.0.0.1:9/tape');
+    await expect(p.locator('#ev')).toContainText('msg hello');
+    const t = rec.tape();
+    expect(t.responses.some((r) => r.url === '/api/n')).toBe(true);
+    expect(t.events.map((e) => `${e.type}:${e.data}`)).toEqual(['state:armed', 'message:hello']);
+    // A fresh page, a server that now says something else: the tape wins.
+    const ctx = await browser.newContext();
+    const q = await ctx.newPage();
+    await serve(q, 'event: state\ndata: disarmed\n\nretry: 60000\n\n');
+    await playTape(q, t);
+    await q.goto('http://127.0.0.1:9/tape');
+    await expect(q.locator('#n')).toHaveText('n=1');
+    await expect(q.locator('#ev')).toHaveText('state armed msg hello');
+    expect(await q.evaluate(() => new Date().getTime())).toBeLessThan(t.startedAt + 60_000);
+    await ctx.close();
+  });
+
+  test('an app that registers with watchingeye/app is reset before a replay, and its state is saved with each screen', async ({ page: p }) => {
+    const html = page(`<h1>Board</h1><p id="cards"></p>
+      <script>
+        const cards = JSON.parse(localStorage.getItem('cards') || '[]');
+        document.getElementById('cards').textContent = cards.length + ' cards';
+        // What import { eye } from 'watchingeye/app'; eye({ reset, state }) does:
+        globalThis.__watchingeye?.register({ reset: () => localStorage.clear(), state: () => ({ cards }) });
+      </script>`);
+    await p.route('http://127.0.0.1:9/hook', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const obs = await observe(p, looks, { scenario: 'selftest', test: 'hook', axe: false });
+    await p.goto('http://127.0.0.1:9/hook');
+    await p.evaluate(() => localStorage.setItem('cards', '[1,2,3]'));
+    await p.reload();
+    await expect(p.locator('#cards')).toHaveText('3 cards');
+    expect(await appState(p)).toEqual({ cards: [1, 2, 3] });
+    expect(await appReset(p)).toBe(true);
+    await p.reload();
+    await expect(p.locator('#cards')).toHaveText('0 cards');
+    await obs.done();
   });
 
 }

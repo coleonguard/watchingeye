@@ -59,6 +59,8 @@ export function installEye(o: InPageOptions) {
   const w = window as unknown as Record<string, unknown>;
   if (w.__eyeInstalled) return;
   w.__eyeInstalled = true;
+  // The hook watchingeye/app registers with: the app's own reset and state.
+  w.__watchingeye = { app: null as unknown, register(this: { app: unknown }, a: unknown) { this.app = a; } };
   // Writes to storage count as "the app saved something": the reload probe follows them.
   w.__eyeWrites = 0;
   for (const name of ['setItem', 'removeItem'] as const) {

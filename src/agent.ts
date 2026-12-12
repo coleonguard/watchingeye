@@ -27,7 +27,7 @@ export const playwright: Runner = (args, env) => new Promise((done) => {
 
 const RANK = { high: 0, medium: 1, low: 2, info: 3 } as const;
 type Severity = keyof typeof RANK;
-type Repro = { id: string; reproduced: boolean; from: number; steps: number; replays: number; spec?: string; slow?: boolean };
+type Repro = { id: string; reproduced: boolean; from: number; steps: number; replays: number; spec?: string; slow?: boolean; mode?: 'live' | 'tape'; broken?: string[] };
 
 export class Agent {
   constructor(private o: { out: string; config: string }, private run: Runner = playwright) {}

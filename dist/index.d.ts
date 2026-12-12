@@ -17,3 +17,7 @@ export { Prober, snap, textDiff, type ProbeOptions, type Snap } from './probes.j
 export { Graph, summarise as coverageSummary, type CoverageSummary, type GraphJSON } from './coverage.js';
 export { Agent, mcpHandler, playwright as playwrightRunner, type Runner } from './agent.js';
 export { checkStyle, inferStyle, loadStyle, parseYaml, styleYaml, themeOf, type StyleScan, type StyleSpec } from './style.js';
+export { recordTape, playTape, TapePlayer, type Tape, type TapeEvent, type TapeResponse } from './tape.js';
+export { appReset, appState } from './hook.js';
+export { checkSpec } from './speccheck.js';
+export { resetApp } from './apps.js';

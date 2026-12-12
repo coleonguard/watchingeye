@@ -1,4 +1,5 @@
-import type { Locator, Page } from '@playwright/test';
+import { type Locator, type Page } from '@playwright/test';
+import { type Tape } from './tape.js';
 import type { App, Eye, Scenario } from './config.js';
 import { type Finding } from './findings.js';
 import { Prober } from './probes.js';
@@ -102,6 +103,7 @@ export declare function specFor(o: {
     replays?: number;
     from?: number;
     slow?: boolean;
+    tape?: string;
 }): string;
 /**
  * For replay specs: start the scenario's app, open its first page under the observer, and later check that a
@@ -109,6 +111,8 @@ export declare function specFor(o: {
  */
 export declare function reproduce<A extends App, S extends Scenario<A>>(page: Page, eye: Eye<A, S>, o: {
     scenario: string;
+    tape?: string | Tape;
+    app?: A;
 }): Promise<{
     /** The multi-action checks, reporting into this replay. */
     probe: Prober;

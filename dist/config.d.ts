@@ -123,6 +123,12 @@ export interface Eye<A extends App = App, S extends Scenario<A> = Scenario<A>> {
     };
     /** Checks across actions the monkey runs: reload, focus return, drag count, undo, and (opt-in) double submit. */
     probes?: ProbeOptions;
+    /**
+     * Put a running app back to a fresh state: a path POSTed to the app (e.g. '/__eye/reset'), or a function. With
+     * `reuse`, shrinking starts the app once and resets it between replays, one at a time (fast for slow starters).
+     */
+    reset?: string | ((app: A) => Promise<void>);
+    reuse?: boolean;
     /** Window sizes for the route sweep (default 1440×900 and 1024×700). */
     viewports?: {
         width: number;
