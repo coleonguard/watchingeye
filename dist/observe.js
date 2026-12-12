@@ -435,15 +435,24 @@ function pixels(png, vp, pal, add, at, skip = []) {
     const kx = img.width / Math.max(1, vp.width), ky = img.height / Math.max(1, vp.height);
     const masked = (x, y) => skip.some((b) => x >= b.x * kx && x <= (b.x + b.w) * kx && y >= b.y * ky && y <= (b.y + b.h) * ky);
     const hues = new Map();
+    const at_ = (x, y) => {
+        if (x >= img.width || y >= img.height)
+            return null;
+        const i = (y * img.width + x) * 4;
+        return pal.offPalette({ r: img.data[i], g: img.data[i + 1], b: img.data[i + 2] });
+    };
     let total = 0;
     for (let y = 0; y < img.height; y += 3)
         for (let x = 0; x < img.width; x += 3) {
             total++;
             if (masked(x, y))
                 continue;
-            const i = (y * img.width + x) * 4;
-            const bad = pal.offPalette({ r: img.data[i], g: img.data[i + 1], b: img.data[i + 2] });
+            const bad = at_(x, y);
             if (!bad)
+                continue;
+            // An area, not a fringe: the pixels beside and below are the same hue. Text antialiased per subpixel (Chromium
+            // on Linux) leaves one-pixel coloured edges along every glyph stem; text colour is checked from styles.
+            if (at_(x + 1, y)?.hue !== bad.hue || at_(x, y + 1)?.hue !== bad.hue)
                 continue;
             const h = hues.get(bad.hue) ?? { n: 0, x0: x, y0: y, x1: x, y1: y, forbidden: bad.forbidden };
             h.n++;

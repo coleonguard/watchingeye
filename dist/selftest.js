@@ -254,6 +254,24 @@ export function selftest(eye) {
         expect(got.filter((f) => f.selector === '#fringed' || f.selector?.endsWith('#fringed')).length).toBeGreaterThanOrEqual(1);
         expect(got.filter((f) => f.selector === `pixels:${other.bad.hue}`)).toEqual([]);
     });
+    test('one-pixel colour fringes (subpixel antialiased text) are not an off-palette area; a solid one is', async ({ page: p }) => {
+        // Upright lines one pixel wide of the planted colour, two apart: as many coloured pixels as a real area, but
+        // none with a coloured neighbour beside it, as the fringes along glyph stems of LCD-antialiased text are. A solid block of it is still found.
+        const draw = (solid) => page(`<canvas id="c" width="1280" height="240" style="position:absolute;top:100px;left:0"></canvas>
+      <script>const g = c.getContext('2d'); g.fillStyle = '${planted.hex}';
+        ${solid ? "g.fillRect(0, 0, 160, 120);" : "for (let x = 0; x < 1280; x += 2) g.fillRect(x, 0, 1, 240);"}</script>`);
+        for (const solid of [false, true]) {
+            const name = solid ? 'fringe-solid' : 'fringe';
+            const q = solid ? await p.context().newPage() : p;
+            await q.route(`**/${name}`, (r) => r.fulfill({ contentType: 'text/html', body: draw(solid) }));
+            const obs = await observe(q, looks, { scenario: 'selftest', test: name, axe: false });
+            await q.goto(`http://127.0.0.1:9/${name}`);
+            await q.waitForTimeout(500);
+            await obs.done();
+            const got = mine(name).filter((f) => f.selector === `pixels:${planted.hue}`);
+            expect(got.length, `${name}: ${got.map((f) => f.message).join('; ')}`).toBe(solid ? 1 : 0);
+        }
+    });
     test('a menu that opens under a sticky header is covered; a modal that blocks nothing is a leak; ignored canvases are not scanned', async ({ page: p }) => {
         const html = page(`
       <header style="position:sticky;top:0;height:60px;z-index:20;background:${c.surface}">Header</header>
