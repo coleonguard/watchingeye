@@ -1,7 +1,7 @@
 name: release
 # Push a tag v<version> (matching package.json) to publish a GitHub release with the packed package attached.
 # Projects can then install a release instead of a commit:
-#   "watchingeye": "https://github.com/coleonguard/watchingeye/releases/download/v0.2.0/watchingeye-0.2.0.tgz"
+#   "watchingeye": "https://github.com/Slightly-Autonomous/watchingeye/releases/download/v0.2.0/watchingeye-0.2.0.tgz"
 on:
   push:
     tags: ['v*']

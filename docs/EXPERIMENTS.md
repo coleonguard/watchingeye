@@ -1,6 +1,6 @@
 # What each tool contributed
 
-watchingeye was built inside [Copperline](https://github.com/coleonguard/copperline), a local studio where a
+watchingeye was built inside [Copperline](https://github.com/Slightly-Autonomous/copperline), a local studio where a
 person and an AI agent design circuit boards, and extracted once it worked. These are the first runs on
 Copperline's UI (2026-12-10). Each tool is listed with:
 - what it caught that no other tool did;
