@@ -54,3 +54,11 @@ describe('near-black and near-white neutrals', () => {
     for (const c of ['#8B5CF6', '#58A6FF']) expect(pal.classify(parseColor(c)!)).toBeNull();
   });
 });
+
+describe('accents close to each other', () => {
+  it('a colour is the accent it is nearest, not the first one within reach', () => {
+    const p = palette({ ground: '#08090A', accents: { warn: '#D9B76E', 'top copper': '#C8B49C' } } as Theme);
+    expect(p.classify(parseColor('#C8B49C')!)).toBe('top copper');
+    expect(p.classify(parseColor('#D9B76E')!)).toBe('warn');
+  });
+});

@@ -69,11 +69,15 @@ export function palette(theme: Theme) {
   const classify = (c: Rgb): string | null => {
     const x = hsl(c);
     if (x.s < greyS || chroma(c) < greyC || x.l < 0.1 || x.l > 0.94) return 'grey';
+    // Same hue as an accent, either about as vivid or a dark tint of it (a muted border on a dark ground). Of the
+    // accents within reach, the nearest: two accents can sit close together (a warn amber and a copper).
+    let best: { name: string; d: number } | null = null;
     for (const a of accents) {
-      // Same hue as an accent, either about as vivid or a dark tint of it (a muted border on a dark ground).
-      if (hueGap(x.h, a.h) <= 9 && (Math.abs(x.s - a.s) <= 0.3 || x.l < 0.3)) return a.name;
+      if (!(hueGap(x.h, a.h) <= 9 && (Math.abs(x.s - a.s) <= 0.3 || x.l < 0.3))) continue;
+      const d = hueGap(x.h, a.h) / 360 + Math.abs(x.s - a.s) + Math.abs(x.l - a.l);
+      if (!best || d < best.d) best = { name: a.name, d };
     }
-    return null;
+    return best?.name ?? null;
   };
 
   return {
