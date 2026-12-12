@@ -696,21 +696,26 @@ export function selftest<A extends App, S extends Scenario<A>>(eye: Eye<A, S> | 
       <span id="titled" title="Kitchen motion sensor">Kitchen</span>
       <button id="btn-titled" title="Arm the system">Arm</button>
       <div id="zone" class="hov">Hall</div><div class="card" id="zone-tip">Hall: motion 2 min ago</div>
+      <span class="sr">Recent: hall motion, 2 min ago; front door closed</span><p>Hall</p>
+      <svg id="plan" width="300" height="120" style="position:absolute;top:320px;left:20px"><g class="room" data-room="kitchen"><rect x="0" y="0" width="140" height="120" fill="${c.surface}"/><text x="20" y="60" fill="${c.text}">Kitchen</text></g></svg><div class="card" id="room-tip">Kitchen: no motion for an hour</div>
       <button id="good" class="hov">Lock</button><div class="card" id="good-tip">Front door lock: verified</div>
       <svg width="60" height="60"><g id="dot" class="hov" tabindex="0" role="button" aria-label="Speaker: no response"><circle cx="30" cy="30" r="20" fill="${c.mark}"/></g></svg><div class="card" id="dot-tip">Speaker: no response</div>
       <script>
+        // Delegated, as React does: one listener on the drawing, not on the room.
+        plan.addEventListener('pointermove', (e) => { document.getElementById('room-tip').style.display = e.target.closest('g.room') ? 'block' : 'none'; });
+        plan.addEventListener('pointerleave', () => { document.getElementById('room-tip').style.display = 'none'; });
         for (const el of document.querySelectorAll('.hov')) {
           const tip = document.getElementById(el.id + '-tip');
           el.addEventListener('mouseenter', () => { tip.style.display = 'block'; });
           el.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
           if (el.id === 'good') { el.addEventListener('focus', () => { tip.style.display = 'block'; }); el.addEventListener('blur', () => { tip.style.display = 'none'; }); }
         }
-      </script>`, `.card { display: none; position: absolute; top: 200px; left: 200px; background: ${c.surface}; } #zone { cursor: pointer; width: 80px; }`);
+      </script>`, `.card { display: none; position: absolute; top: 200px; left: 200px; background: ${c.surface}; } #zone { cursor: pointer; width: 80px; } .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }`);
     await p.route('http://127.0.0.1:9/hover', (r) => r.fulfill({ contentType: 'text/html', body: html }));
     await p.goto('http://127.0.0.1:9/hover');
     await hoverWalk(p, { scenario: 'selftest', test: 'hover' });
     const got = mine('hover').filter((f) => f.kind === 'hover-only').map((f) => f.selector ?? '').sort();
-    expect(got).toEqual([expect.stringContaining('div#zone'), expect.stringContaining('span#titled')]);
+    expect(got).toEqual([expect.stringContaining('div#zone'), expect.stringContaining('g.room'), expect.stringContaining('span#titled')]);
   });
 
   test('every verdict colour is checked against the truth, on text and on drawn shapes, matched by data-eye-check', async ({ page: p }) => {

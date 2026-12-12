@@ -43,7 +43,23 @@ export async function hoverWalk(page: Page, base: Pick<Finding, 'scenario' | 'te
     const kind = (el: Element) => `${el.tagName}.${el.getAttribute('role') ?? ''}.${typeof el.className === 'string' ? el.className : (el.className as SVGAnimatedString).baseVal}`;
     const firsts: Element[] = [], rest: Element[] = [], kinds = new Set<string>();
     for (const el of cands) { const k = kind(el); if (kinds.has(k)) rest.push(el); else { kinds.add(k); firsts.push(el); } }
-    const picked = [...firsts, ...rest].slice(0, max);
+    // Drawings often handle the pointer in one listener (React delegates to the root): sample points over each
+    // large SVG, and try what lies under them that nothing above already covers, at that point.
+    const drawn: Element[] = [];
+    for (const svg of [...document.querySelectorAll('svg')].filter(shown).slice(0, 3)) {
+      const b = svg.getBoundingClientRect();
+      if (b.width * b.height < 10_000) continue;
+      const step = Math.max(30, Math.sqrt((b.width * b.height) / 40));
+      for (let y = b.top + step / 2; y < b.bottom; y += step) for (let x = b.left + step / 2; x < b.right; x += step) {
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || !svg.contains(hit) || hit === svg || hit.closest('[data-eye-hover-c], button, a[href], [role=button], [role=img], [tabindex]')) continue;
+        const g = (hit.closest('g') && svg.contains(hit.closest('g')) ? hit.closest('g') : hit)!;
+        if (drawn.includes(g) || g.hasAttribute('data-eye-hover-at')) continue;
+        g.setAttribute('data-eye-hover-at', `${Math.round(x)},${Math.round(y)}`);
+        drawn.push(g);
+      }
+    }
+    const picked = [...firsts, ...drawn.slice(0, 12), ...rest].slice(0, max);
     picked.forEach((el, i) => el.setAttribute('data-eye-hover', String(i)));
     return picked.length;
   }, { max, tipAttrs }).catch(() => 0);
@@ -54,7 +70,8 @@ export async function hoverWalk(page: Page, base: Pick<Finding, 'scenario' | 'te
       const el = t.parentElement; const txt = (t.textContent ?? '').replace(/\s+/g, ' ').trim();
       if (!el || txt.length < 3) continue;
       const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
-      if (r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05) out.add(txt);
+      // Seen by a sighted person: not clipped to a pixel for screen readers only.
+      if (r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05 && !/rect\(0(px)?,? 0(px)?,? 0(px)?,? 0(px)?\)/.test(s.clip)) out.add(txt);
     }
     return [...out];
   }).catch(() => [] as string[]);
@@ -72,21 +89,25 @@ export async function hoverWalk(page: Page, base: Pick<Finding, 'scenario' | 'te
       const ctl = e.closest('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"]), [role=button], [role=link]') as HTMLElement | null;
       const focusable = !!ctl && (ctl.tabIndex >= 0 || ctl.matches('button, a[href], input, select, textarea'));
       const tip = tipAttrs.map((a) => e.getAttribute(a)).find((v) => v) ?? '';
-      const sel = `${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ''}${typeof e.className === 'string' && e.className ? `.${e.className.split(/\s+/)[0]}` : ''}`;
-      return { focusable, said: `${name(e)} ${desc(e)} ${ctl && ctl !== e ? `${name(ctl)} ${desc(ctl)}` : ''}`, tip, sel };
+      const cls = typeof e.className === 'string' ? e.className : (e.className as SVGAnimatedString | undefined)?.baseVal ?? '';
+      const sel = `${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ''}${cls ? `.${cls.split(/\s+/)[0]}` : ''}`;
+      const at = e.getAttribute('data-eye-hover-at')?.split(',').map(Number);
+      return { at: at && at.length === 2 ? { x: at[0]!, y: at[1]! } : null, focusable, said: `${name(e)} ${desc(e)} ${ctl && ctl !== e ? `${name(ctl)} ${desc(ctl)}` : ''}`, tip, sel };
     }, tipAttrs, { timeout: 1000 }).catch(() => null);
     if (!info) continue;
     const before = new Set(await visible());
-    const box = await el.boundingBox({ timeout: 1000 }).catch(() => null);
-    if (!box) continue;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    const box = info.at ? null : await el.boundingBox({ timeout: 1000 }).catch(() => null);
+    if (!box && !info.at) continue;
+    await page.mouse.move(info.at ? info.at.x : box!.x + box!.width / 2, info.at ? info.at.y : box!.y + box!.height / 2);
     await page.waitForTimeout(250);
     const shownNow = (await visible()).filter((t) => !before.has(t));
     await page.mouse.move(0, 0);
     await page.waitForTimeout(150);
     const onHover = [...shownNow, info.tip].filter(Boolean).join(' ').trim();
     // Words already on the page, or (for a control that takes focus) in its name or description, are reachable.
-    if (!onHover || covers([...before].join(' '), onHover) || (info.focusable && covers(info.said, onHover))) continue;
+    // On the page already means each line of the tip is shown whole somewhere, not its words scattered about.
+    const onPage = (lines: string[]) => { const shown = [...before].map((t) => t.toLowerCase()); return lines.length > 0 && lines.every((l) => shown.some((t) => t.includes(l.toLowerCase()))); };
+    if (!onHover || onPage([...shownNow, info.tip].filter(Boolean)) || (info.focusable && covers(info.said, onHover))) continue;
     let reached = false;
     if (info.focusable) {
       const pre = new Set(await visible());
@@ -100,7 +121,7 @@ export async function hoverWalk(page: Page, base: Pick<Finding, 'scenario' | 'te
     reported++;
     record.finding({ ...base, source: 'keyboard', kind: 'hover-only', severity: 'medium', url: scrub(page.url()), selector: info.sel, message: `Hovering ${info.sel} shows "${onHover.slice(0, 80)}", but ${info.focusable ? 'focus does not show it and its name does not say it' : 'it cannot take focus and its name does not say it'}: a keyboard user cannot get it` });
   }
-  await page.evaluate(() => { for (const el of document.querySelectorAll('[data-eye-hover], [data-eye-hover-c]')) { el.removeAttribute('data-eye-hover'); el.removeAttribute('data-eye-hover-c'); } }).catch(() => undefined);
+  await page.evaluate(() => { for (const el of document.querySelectorAll('[data-eye-hover], [data-eye-hover-c], [data-eye-hover-at]')) { el.removeAttribute('data-eye-hover'); el.removeAttribute('data-eye-hover-c'); el.removeAttribute('data-eye-hover-at'); } }).catch(() => undefined);
 }
 
 export async function keyboardWalk(page: Page, base: Pick<Finding, 'scenario' | 'test'>, stops = 40) {
