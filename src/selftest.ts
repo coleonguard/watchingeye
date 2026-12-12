@@ -619,6 +619,27 @@ export function selftest<A extends App, S extends Scenario<A>>(eye: Eye<A, S> | 
     expect(got).toEqual(['off-family p#odd-font', 'off-scale-radius div#odd-round', 'off-scale-space div#odd-pad', 'off-scale-type p#odd-size']);
   });
 
+  test('a screen measured as someone acted is filed under the address it was measured at, not where the page went next', async ({ page: p }) => {
+    // The page reports a screen that scrolls sideways, then moves on before the eye gets to it.
+    const html = page(`<h1>Changelog</h1><pre id="sum">a3f1c9e2b7d4a3f1c9e2b7d4a3f1c9e2b7d4a3f1c9e2b7d4a3f1c9e2b7d4a3f1c9e2b7d4</pre>
+      <script>
+        setTimeout(() => {
+          const m = window.__eyeMeasure();
+          history.pushState({}, '', '/moved-on');
+          document.getElementById('sum').remove();
+          window.__eyeSettled(window.__eyeSignature() + '-acted', m, 'acted');
+        }, 400);
+      </script>`, `#sum { white-space: pre; width: 3000px; }`);
+    await p.route('http://127.0.0.1:9/measured-here', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const obs = await observe(p, looks, { scenario: 'selftest', test: 'measured-here', axe: false });
+    await p.goto('http://127.0.0.1:9/measured-here');
+    await p.waitForTimeout(900);
+    await obs.done();
+    const f = mine('measured-here').filter((x) => x.kind === 'sideways-scroll');
+    expect(f.length, mine('measured-here').map((x) => `${x.kind} ${x.url} ${x.message}`).join('\n')).toBeGreaterThan(0);
+    expect(f.map((x) => x.url)).toEqual(f.map(() => '/measured-here'));
+  });
+
   test('a sideways scroll names what sticks out and what was hovered when it did', async ({ page: p }) => {
     const html = page(`<h1>Plan</h1><div id="strip"><button id="mark">Event</button></div><div id="tip" hidden>A long hover card that runs off the edge of the page</div>
       <script>mark.onmouseenter = () => { tip.hidden = false; }; mark.onmouseleave = () => { tip.hidden = true; };</script>`,

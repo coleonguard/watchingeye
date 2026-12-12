@@ -7,6 +7,8 @@
 export type Box = { x: number; y: number; w: number; h: number };
 export type Seen = {
   signature: string;
+  /** Where the screen was measured: the page may move on before its check runs. */
+  href?: string;
   title: string;
   covered: { selector: string; by: string; box: Box; inLayer: boolean }[];
   clipped: { selector: string; text: string; box: Box; axis: 'x' | 'y'; ellipsis: boolean; explained: boolean }[];
@@ -166,7 +168,7 @@ export function installEye(o: InPageOptions) {
   function measure(): Seen {
     const all = [...document.querySelectorAll('body *')].filter((el) => !el.closest(IGNORE) && shown(el));
     const layers = [...document.querySelectorAll(LAYER)].filter(shown);
-    const seen: Seen = { signature: signature(), title: document.title, covered: [], clipped: [], offscreen: [], hscroll: 0, textOverlap: [], colors: [], pass: [], marks: [], tiny: [], claims: [], brokenImages: [], modalLeaks: [], ignored: [] };
+    const seen: Seen = { signature: signature(), href: location.href, title: document.title, covered: [], clipped: [], offscreen: [], hscroll: 0, textOverlap: [], colors: [], pass: [], marks: [], tiny: [], claims: [], brokenImages: [], modalLeaks: [], ignored: [] };
 
     // Controls something else sits on. A layer over another open layer is always wrong (a tip over a menu);
     // anything else covering a control is wrong unless it is an open layer the person asked for.

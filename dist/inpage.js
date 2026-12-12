@@ -140,7 +140,7 @@ export function installEye(o) {
     function measure() {
         const all = [...document.querySelectorAll('body *')].filter((el) => !el.closest(IGNORE) && shown(el));
         const layers = [...document.querySelectorAll(LAYER)].filter(shown);
-        const seen = { signature: signature(), title: document.title, covered: [], clipped: [], offscreen: [], hscroll: 0, textOverlap: [], colors: [], pass: [], marks: [], tiny: [], claims: [], brokenImages: [], modalLeaks: [], ignored: [] };
+        const seen = { signature: signature(), href: location.href, title: document.title, covered: [], clipped: [], offscreen: [], hscroll: 0, textOverlap: [], colors: [], pass: [], marks: [], tiny: [], claims: [], brokenImages: [], modalLeaks: [], ignored: [] };
         // Controls something else sits on. A layer over another open layer is always wrong (a tip over a menu);
         // anything else covering a control is wrong unless it is an open layer the person asked for.
         for (const el of all.filter((e) => e.matches(INTERACTIVE))) {

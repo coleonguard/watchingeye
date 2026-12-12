@@ -203,7 +203,8 @@ async function capture(page, sig, ctx, add, pre) {
     const held = await within(appState(page), 3_000).catch(() => undefined);
     if (held !== undefined)
         writeFileSync(join(domDir, `${state}.state.json`), JSON.stringify(held, null, 2));
-    const url = scrub(page.url(), secrets);
+    // A screen measured as someone acted is filed where it was measured, not where the page went next.
+    const url = scrub(m.href ?? page.url(), secrets);
     record.state({ state, scenario: o.scenario, test: o.test, url, viewport: vp, shot, title: m.title, at: Date.now(), ...(late ? { late: true } : {}) });
     const at = { state, url };
     for (const c of m.covered)

@@ -11,6 +11,8 @@ export type Box = {
 };
 export type Seen = {
     signature: string;
+    /** Where the screen was measured: the page may move on before its check runs. */
+    href?: string;
     title: string;
     covered: {
         selector: string;
