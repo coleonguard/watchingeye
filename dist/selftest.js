@@ -751,4 +751,13 @@ export function selftest(eye) {
         await expect(p.locator('#cards')).toHaveText('0 cards');
         await obs.done();
     });
+    test('the hover walk moves on when what it marked is redrawn away (a live page), and stays within its time', async ({ page: p }) => {
+        const html = page(`<h1>Live</h1><div id="live"></div>
+      <script>let k = 0; const draw = () => { live.innerHTML = Array.from({ length: 6 }, (_, i) => '<button title="Event ' + (k + i) + ' details">E' + i + '</button>').join(''); k++; }; draw(); setInterval(draw, 120);</script>`);
+        await p.route('http://127.0.0.1:9/redraw', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+        await p.goto('http://127.0.0.1:9/redraw');
+        const t0 = Date.now();
+        await hoverWalk(p, { scenario: 'selftest', test: 'redraw' });
+        expect(Date.now() - t0).toBeLessThan(20_000);
+    });
 }

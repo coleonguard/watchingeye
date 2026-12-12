@@ -61,8 +61,11 @@ export async function hoverWalk(page: Page, base: Pick<Finding, 'scenario' | 'te
   const words = (t: string) => t.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1);
   const covers = (have: string, want: string) => { const h = new Set(words(have)); const w = words(want); return w.length > 0 && w.filter((x) => h.has(x)).length / w.length >= 0.6; };
   let reported = 0;
-  for (let i = 0; i < n && reported < 10; i++) {
+  // A live page redraws what was marked: each step waits a second at most, and the walk a minute.
+  const end = Date.now() + 60_000;
+  for (let i = 0; i < n && reported < 10 && Date.now() < end; i++) {
     const el = page.locator(`[data-eye-hover="${i}"]`).first();
+    if (!(await el.count().catch(() => 0))) continue;
     const info = await el.evaluate((e, tipAttrs) => {
       const name = (x: Element | null): string => !x ? '' : x.getAttribute('aria-label') ?? ((x.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? '').join(' ') || (x.textContent ?? ''));
       const desc = (x: Element | null) => !x ? '' : `${(x.getAttribute('aria-describedby') ?? '').split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? '').join(' ')} ${x.getAttribute('title') ?? ''}`;
@@ -71,10 +74,10 @@ export async function hoverWalk(page: Page, base: Pick<Finding, 'scenario' | 'te
       const tip = tipAttrs.map((a) => e.getAttribute(a)).find((v) => v) ?? '';
       const sel = `${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ''}${typeof e.className === 'string' && e.className ? `.${e.className.split(/\s+/)[0]}` : ''}`;
       return { focusable, said: `${name(e)} ${desc(e)} ${ctl && ctl !== e ? `${name(ctl)} ${desc(ctl)}` : ''}`, tip, sel };
-    }, tipAttrs).catch(() => null);
+    }, tipAttrs, { timeout: 1000 }).catch(() => null);
     if (!info) continue;
     const before = new Set(await visible());
-    const box = await el.boundingBox().catch(() => null);
+    const box = await el.boundingBox({ timeout: 1000 }).catch(() => null);
     if (!box) continue;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.waitForTimeout(250);
@@ -87,10 +90,10 @@ export async function hoverWalk(page: Page, base: Pick<Finding, 'scenario' | 'te
     let reached = false;
     if (info.focusable) {
       const pre = new Set(await visible());
-      await el.evaluate((e) => { const c = (e.closest('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"]), [role=button], [role=link]') as HTMLElement | null) ?? (e as HTMLElement); c.focus({ focusVisible: true } as FocusOptions); }).catch(() => undefined);
+      await el.evaluate((e) => { const c = (e.closest('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"]), [role=button], [role=link]') as HTMLElement | null) ?? (e as HTMLElement); c.focus({ focusVisible: true } as FocusOptions); }, undefined, { timeout: 1000 }).catch(() => undefined);
       await page.waitForTimeout(250);
       const onFocus = (await visible()).filter((t) => !pre.has(t)).join(' ');
-      await el.evaluate((e) => (document.activeElement as HTMLElement | null)?.blur?.()).catch(() => undefined);
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.()).catch(() => undefined);
       reached = covers(`${onFocus} ${info.said}`, onHover) || (!!info.tip && !shownNow.length);
     }
     if (reached) continue;
