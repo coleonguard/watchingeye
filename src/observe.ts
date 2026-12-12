@@ -204,10 +204,11 @@ async function capture(page: Page, sig: string, ctx: Ctx, add: Add, pre?: Seen) 
   mkdirSync(shots, { recursive: true });
   const opts = { path: shot, scale: 'css', animations: 'disabled', caret: 'hide' } as const;
   // A shot that gave up because the page went on to another screen (a reload): that screen gets its own capture.
-  const png = await shoot(page, opts).catch(async (e: Error) => {
+  // On the same screen the page is only slow to draw (a big WebGL board on a busy machine): wait longer.
+  const png = await shoot(page, opts, 6000).catch(async (e: Error) => {
     const now = page.isClosed() ? '' : await page.evaluate(() => (window as unknown as { __eyeSignature?: () => string }).__eyeSignature?.() ?? '').catch(() => '');
     if (now !== sig) return null;
-    return shoot(page, opts).catch(() => { throw new Error(`no answer in ${CAPTURE_MS} ms (${e.message.split('\n')[0]})`); });
+    return shoot(page, opts, 25_000).catch(() => { throw new Error(`no answer in ${CAPTURE_MS} ms (${e.message.split('\n')[0]})`); });
   });
   if (!png) return;
   // The screen's DOM, and what the app said it held (watchingeye/app), next to the screenshot.
