@@ -61,7 +61,8 @@ export declare class Prober {
     private recent;
     /** Data requests (fetch, XHR) not answered yet. */
     private pending;
-    /** Data requests seen so far: one that starts during a count means the page may redraw under it. */
+    /** Data reads seen so far: one that starts during a count means the page may redraw under it (a write, such as
+     * the save a drop sends, does not). */
     private started;
     /** Writes that are not saves (ProbeOptions.notSaves): not counted by writeCount. */
     notSaves?: RegExp;

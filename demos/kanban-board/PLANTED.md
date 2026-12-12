@@ -33,4 +33,4 @@ See FRICTION.md. The default (250 ms) is what `expect.mjs` runs against.
 
 | ID | Bug | Where | Scenario | Finding expected |
 |---|---|---|---|---|
-| 9 | A label's owner ("Owned by the Docs team queue") shows in a card that appears only under the mouse; the badge cannot take focus and its name does not say it | `app.js` owner tip | `fresh`, `busy` | `hover-only` naming the words |
+| 9 | A label's owner ("Owned by the Docs team queue") shows in a card that appears only under the mouse (the badge shows a help cursor, as tooltip badges do); the badge cannot take focus and its name does not say it | `app.js` owner tip | `fresh`, `busy` | `hover-only` naming the words |

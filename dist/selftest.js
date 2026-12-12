@@ -515,7 +515,11 @@ export function selftest(eye) {
         document.addEventListener('dragstart', (e) => { dragged = e.target.closest('.card'); });
         for (const ul of document.querySelectorAll('.list')) {
           ul.addEventListener('dragover', (e) => e.preventDefault());
-          ul.addEventListener('drop', (e) => { e.preventDefault(); ul.append(copy ? dragged.cloneNode(true) : dragged); });
+          ul.addEventListener('drop', (e) => {
+            e.preventDefault(); ul.append(copy ? dragged.cloneNode(true) : dragged);
+            // ?save: the drop saves the board, as most apps do; a write is not a load that redraws.
+            if (location.search.includes('save')) fetch('/late-save', { method: 'PUT', body: '{}' });
+          });
         }
         // A board that loads late, drawn over whatever is there when it lands.
         // ?defer: the app starts its load a moment after the click (a debounce), so nothing is in flight yet when
@@ -526,6 +530,7 @@ export function selftest(eye) {
         document.getElementById('switch').onclick = () => location.search.includes('defer') ? setTimeout(load, 80) : load();
       </script>`, '.list { min-height: 40px; border: 1px solid ' + c.line + '; }');
         await p.route('http://127.0.0.1:9/late**', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+        await p.route('http://127.0.0.1:9/late-save', (r) => r.fulfill({ status: 204 }));
         await p.route('http://127.0.0.1:9/late-board', async (r) => { await new Promise((ok) => setTimeout(ok, 150)); await r.fulfill({ contentType: 'application/json', body: '["One","Two","Three"]' }); });
         const run = async (url, late) => {
             const got = [];
@@ -539,6 +544,7 @@ export function selftest(eye) {
         expect(await run('http://127.0.0.1:9/late', true)).toEqual([]);
         expect(await run('http://127.0.0.1:9/late?defer=1', true)).toEqual([]);
         expect((await run('http://127.0.0.1:9/late?copy=1', false)).some((x) => x.startsWith('item-duplicated'))).toBe(true);
+        expect((await run('http://127.0.0.1:9/late?copy=1&save=1', false)).some((x) => x.startsWith('item-duplicated'))).toBe(true);
     });
     test('a write the app declares is not a save (telling others what the person looks at) does not count as one', async ({ page: p }) => {
         const html = page(`<button id="look">Select GND</button><button id="save">Save</button>
@@ -705,6 +711,25 @@ export function selftest(eye) {
         await hoverWalk(p, { scenario: 'selftest', test: 'hover' });
         const got = mine('hover').filter((f) => f.kind === 'hover-only').map((f) => f.selector ?? '').sort();
         expect(got).toEqual([expect.stringContaining('div#zone'), expect.stringContaining('g.room'), expect.stringContaining('span#titled')]);
+    });
+    test('a clock that ticks during the hover walk is not text the hover showed; a real hover-only tip still is', async ({ page: p }) => {
+        const html = page(`<h1>Services</h1>
+      <p>Updated <span id="ago">1 s ago</span></p>
+      <button id="refresh">Refresh</button>
+      <div id="row" class="hov" style="cursor:pointer;width:120px">auth</div><div class="card" id="row-tip">Owned by the platform queue</div>
+      <script>
+        let n = 1; setInterval(() => { n++; document.getElementById('ago').textContent = n + ' s ago'; }, 120);
+        const tip = document.getElementById('row-tip'), row = document.getElementById('row');
+        row.addEventListener('mouseenter', () => { tip.style.display = 'block'; });
+        row.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+      </script>`, `.card { display: none; position: absolute; top: 200px; left: 200px; background: ${c.surface}; }`);
+        await p.route('http://127.0.0.1:9/ticking', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+        await p.goto('http://127.0.0.1:9/ticking');
+        await hoverWalk(p, { scenario: 'selftest', test: 'ticking' });
+        const got = mine('ticking').filter((f) => f.kind === 'hover-only').map((f) => `${f.selector} ${f.message}`);
+        expect(got.length, got.join('\n')).toBe(1);
+        expect(got[0]).toContain('Owned by the platform queue');
+        expect(got[0]).not.toContain('s ago');
     });
     test('every verdict colour is checked against the truth, on text and on drawn shapes, matched by data-eye-check', async ({ page: p }) => {
         test.skip(!pass, 'this eye has no pass colour');

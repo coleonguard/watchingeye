@@ -108,7 +108,11 @@ export async function hoverWalk(page: Page, base: Pick<Finding, 'scenario' | 'te
     if (!box && !info.at) continue;
     await page.mouse.move(info.at ? info.at.x : box!.x + box!.width / 2, info.at ? info.at.y : box!.y + box!.height / 2);
     await page.waitForTimeout(250);
-    const shownNow = (await visible()).filter((t) => !before.has(t));
+    // Text that changes on its own (a clock: "1 s ago" becomes "2 s ago") is not what the hover showed: new text
+    // that only differs in its numbers from text already there is left out.
+    const shape = (t: string) => t.replace(/\d+([.,]\d+)?/g, '#');
+    const shapes = new Set([...before].map(shape));
+    const shownNow = (await visible()).filter((t) => !before.has(t) && !shapes.has(shape(t)));
     await page.mouse.move(0, 0);
     await page.waitForTimeout(150);
     const onHover = [...shownNow, info.tip].filter(Boolean).join(' ').trim();

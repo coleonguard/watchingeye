@@ -74,7 +74,8 @@ export class Prober {
     recent = [];
     /** Data requests (fetch, XHR) not answered yet. */
     pending = new Set();
-    /** Data requests seen so far: one that starts during a count means the page may redraw under it. */
+    /** Data reads seen so far: one that starts during a count means the page may redraw under it (a write, such as
+     * the save a drop sends, does not). */
     started = 0;
     /** Writes that are not saves (ProbeOptions.notSaves): not counted by writeCount. */
     notSaves;
@@ -89,7 +90,8 @@ export class Prober {
         const isData = (r) => ['fetch', 'xhr'].includes(r.resourceType());
         page.on('request', (r) => { if (isData(r)) {
             this.pending.add(r);
-            this.started++;
+            if (!isWrite(r))
+                this.started++;
         } });
         const done = (r) => { this.pending.delete(r); };
         page.on('requestfinished', done);

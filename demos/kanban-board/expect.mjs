@@ -63,7 +63,10 @@ for (const f of extra) console.log(`  UNEXPECTED ${f.severity} ${f.kind} [${f.sc
 if (extra.length) failed = true;
 // The in-app hook (B): every screen the eye checked is saved with what the board said it held.
 const domDir = new URL('./.watchingeye/run/dom/', import.meta.url);
-const states = existsSync(domDir) ? readdirSync(domDir).filter((f) => f.endsWith('.state.json')) : [];
+// The board's own screens only: watchingeye's self-test runs in the same folder with a page of its own.
+const statesFile = new URL('./.watchingeye/run/states.jsonl', import.meta.url);
+const selftest = new Set(existsSync(statesFile) ? readFileSync(statesFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((s) => s.scenario === 'selftest').map((s) => s.state) : []);
+const states = existsSync(domDir) ? readdirSync(domDir).filter((f) => f.endsWith('.state.json') && !selftest.has(f.replace('.state.json', ''))) : [];
 const held = states.map((f) => JSON.parse(readFileSync(new URL(f, domDir), 'utf8')));
 const hookOk = held.length > 0 && held.every((h) => typeof h?.path === 'string');
 console.log(`  ${hookOk ? 'ok     ' : 'MISSED '} hook: ${held.length} screens saved with the board's own state${held[0] ? ` (e.g. ${JSON.stringify(held[0])})` : ''}`);
